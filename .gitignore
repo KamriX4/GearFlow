@@ -1,27 +1,47 @@
-# Nuxt dev/build outputs
-.output
-.data
-.nuxt
-.nitro
-.cache
-dist
-
-# Node dependencies
-node_modules
-
-# Logs
-logs
+# ==========================================
+# .NET / Visual Studio (Backend)
+# ==========================================
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+TestResults/
 *.log
 
-# Misc
-.DS_Store
-.fleet
-.idea
+# Lokalne sekrety i connection stringi backendu (zostawiamy szablon)
+appsettings.Development.json
+!appsettings.Development.example.json
 
-# Local env files
+# ==========================================
+# Nuxt 3 / Node.js (Frontend)
+# ==========================================
+.output/
+.data/
+.nuxt/
+.nitro/
+.cache/
+dist/
+node_modules/
+logs/
+*.log
+
+# Lokalne zmienne środowiskowe frontendu (zostawiamy szablon)
 .env
 .env.*
 !.env.example
 
-# VSC
-.history
+# ==========================================
+# Edytory i system
+# ==========================================
+.DS_Store
+Thumbs.db
+.fleet/
+.idea/
+.history/

@@ -1,62 +1,83 @@
-# Nuxt SaaS Template
+# GearFlow – System CRM i zarządzania warsztatem samochodowym
 
-[![Nuxt UI](https://img.shields.io/badge/Made%20with-Nuxt%20UI-00DC82?logo=nuxt&labelColor=020420)](https://ui.nuxt.com)
+Kompleksowa aplikacja webowa wspomagająca obsługę zleceń serwisowych, ewidencję pojazdów i klientów, rezerwacje wizyt, kosztorysowanie napraw oraz komunikację z klientem.
 
-Fully built SaaS application to launch your next project with a landing page, a pricing page, a documentation and a blog powered by [Nuxt UI](https://ui.nuxt.com) components.
+## Stack technologiczny
+* **Backend:** ASP.NET Core Web API (.NET 10), Entity Framework Core (Code-First + Migracje), SQL Server, uwierzytelnianie JWT Bearer, hashowanie haseł BCrypt, Swagger / OpenAPI
+* **Frontend:** Nuxt 3, Vue 3, TypeScript, Nuxt UI
 
-- [Live demo](https://saas-template.nuxt.dev/)
-- [Documentation](https://ui.nuxt.com/docs/getting-started/installation/nuxt)
+## Wymagania wstępne
+Przed uruchomieniem projektu upewnij się, że masz zainstalowane:
+* [.NET 10 SDK](https://dotnet.microsoft.com/download)
+* [Node.js](https://nodejs.org/) (wersja 20 lub nowsza)
+* SQL Server (np. SQL Server Express, Developer lub LocalDB)
+* Narzędzie `dotnet-ef` (jeśli nie jest zainstalowane: `dotnet tool install --global dotnet-ef`)
 
-<a href="https://saas-template.nuxt.dev/" target="_blank">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://ui.nuxt.com/assets/templates/nuxt/saas-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="https://ui.nuxt.com/assets/templates/nuxt/saas-light.png">
-    <img alt="Nuxt SaaS Template" src="https://ui.nuxt.com/assets/templates/nuxt/saas-light.png">
-  </picture>
-</a>
+---
 
-## Quick Start
+## Instrukcja uruchomienia
 
-```bash [Terminal]
-npm create nuxt@latest -- -t ui/saas
-```
+### 1. Konfiguracja i uruchomienie Backendu (.NET 10 API + Baza danych)
 
-## Deploy your own
+1. Przejdź do katalogu z projektem API:
+   ```bash
+   cd workshop-backend/GearFlow.Api
+   ```
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-name=saas&repository-url=https%3A%2F%2Fgithub.com%2Fnuxt-ui-templates%2Fsaas&demo-image=https%3A%2F%2Fui.nuxt.com%2Fassets%2Ftemplates%2Fnuxt%2Fsaas-dark.png&demo-url=https%3A%2F%2Fsaas-template.nuxt.dev%2F&demo-title=Nuxt%20SaaS%20Template&demo-description=A%20SaaS%20template%20with%20landing%2C%20pricing%2C%20docs%20and%20blog%20powered%20by%20Nuxt%20Content.)
+2. W tym samym katalogu utwórz plik `appsettings.Development.json` (na wzór `appsettings.json`) i uzupełnij lokalny ciąg połączenia z bazą danych oraz klucz JWT (minimum 32 znaki):
+   ```json
+   {
+     "Logging": {
+       "LogLevel": {
+         "Default": "Information",
+         "Microsoft.AspNetCore": "Warning"
+       }
+     },
+     "ConnectionStrings": {
+       "DefaultConnection": "Server=.;Database=GearFlowDb;Trusted_Connection=True;TrustServerCertificate=True;"
+     },
+     "Jwt": {
+       "Key": "TwojTajnyKluczSzyfrujacyMinimum32Znaki!",
+       "Issuer": "GearFlow.Api",
+       "Audience": "GearFlow.Frontend"
+     }
+   }
+   ```
+   *(Jeśli korzystasz z nazwanej instancji SQL Server, zmień `Server=.` na np. `Server=.\SQLEXPRESS`).*
 
-## Setup
+3. Zastosuj migracje Entity Framework Core, aby automatycznie utworzyć bazę danych `GearFlowDb` wraz ze wszystkimi tabelami i relacjami:
+   ```bash
+   dotnet ef database update
+   ```
 
-Make sure to install the dependencies:
+4. Uruchom serwer API:
+   ```bash
+   dotnet run --launch-profile https
+   ```
+   Po uruchomieniu dokumentacja API (Swagger UI) będzie dostępna pod adresem: `https://localhost:7107/swagger`.
 
-```bash
-pnpm install
-```
+---
 
-## Development Server
+### 2. Konfiguracja i uruchomienie Frontendu (Nuxt 3)
 
-Start the development server on `http://localhost:3000`:
+1. Otwórz nowe okno terminala i przejdź do katalogu aplikacji klienckiej:
+   ```bash
+   cd workshop-frontend
+   ```
 
-```bash
-pnpm dev
-```
+2. Zainstaluj zależności projektu:
+   ```bash
+   npm install
+   ```
 
-## Production
+3. Utwórz lokalny plik `.env` na podstawie szablonu `.env.example` i wskaż adres uruchomionego backendu:
+   ```env
+   NUXT_PUBLIC_SITE_URL=http://localhost:3000
+   NUXT_PUBLIC_API_BASE=https://localhost:7107/api
+   ```
 
-Build the application for production:
-
-```bash
-pnpm build
-```
-
-Locally preview production build:
-
-```bash
-pnpm preview
-```
-
-Check out the [deployment documentation](https://nuxt.com/docs/getting-started/deployment) for more information.
-
-## Renovate integration
-
-Install [Renovate GitHub app](https://github.com/apps/renovate/installations/select_target) on your repository and you are good to go.
+4. Uruchom serwer deweloperski:
+   ```bash
+   npm run dev
+   ```
+   Aplikacja będzie dostępna w przeglądarce pod adresem: `http://localhost:3000`.
