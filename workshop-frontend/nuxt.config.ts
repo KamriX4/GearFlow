@@ -1,6 +1,12 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
-  modules: ['@nuxt/eslint', '@nuxt/image', '@nuxt/ui', '@vueuse/nuxt', 'nuxt-og-image'],
+  modules: [
+    '@nuxt/eslint',
+    '@nuxt/image',
+    '@nuxt/ui',
+    '@vueuse/nuxt',
+    'nuxt-og-image'
+  ],
 
   devtools: {
     enabled: true
@@ -9,14 +15,23 @@ export default defineNuxtConfig({
   css: ['~/assets/css/main.css'],
   ui: {
     theme: {
-      colors: ['primary', 'secondary', 'neutral', 'warning', 'success', 'error', 'info', 'fire']
+      colors: [
+        'primary',
+        'secondary',
+        'neutral',
+        'warning',
+        'success',
+        'error',
+        'info',
+        'fire'
+      ]
     }
   },
 
   runtimeConfig: {
     public: {
       siteUrl: 'http://localhost:3000',
-      apiBase: 'https://localhost:7107/api'
+      apiBase: 'http://localhost:5073/api'
     }
   },
 
@@ -41,11 +56,11 @@ export default defineNuxtConfig({
   },
 
   ogImage: {
-    zeroRuntime: true
+    enabled: false
   },
 
   prerender: {
     routes: ['/'],
     crawlLinks: true
-  },
+  }
 })

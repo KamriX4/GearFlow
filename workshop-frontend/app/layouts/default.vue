@@ -3,15 +3,24 @@ const isMobileMenuOpen = ref(false)
 </script>
 
 <template>
-  <div class="min-h-screen flex flex-col bg-(--ui-bg) text-(--ui-text)">
+  <div class="flex min-h-screen flex-col bg-(--ui-bg) text-(--ui-text)">
     <!-- Górny pasek nawigacji -->
-    <header class="sticky top-0 z-50 border-b bg-(--ui-bg)/80 border-(--ui-border) backdrop-blur">
-      <div class="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+    <header
+      class="sticky top-0 z-50 border-b border-(--ui-border) bg-(--ui-bg)/80 backdrop-blur"
+    >
+      <div
+        class="relative mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8"
+      >
         <div class="flex items-center gap-6">
           <!-- Logo GearFlow -->
-          <NuxtLink to="/" class="flex items-center gap-2.5 font-bold text-xl tracking-tight">
-            <div class="w-8 h-8 rounded-lg bg-fire-500 flex items-center justify-center text-white">
-              <UIcon name="i-lucide-wrench" class="w-5 h-5" />
+          <NuxtLink
+            to="/"
+            class="flex items-center gap-2.5 text-xl font-bold tracking-tight"
+          >
+            <div
+              class="bg-fire-500 flex h-8 w-8 items-center justify-center rounded-lg text-white"
+            >
+              <UIcon name="i-lucide-wrench" class="h-5 w-5" />
             </div>
             <span class="inline-flex">
               <span>Gear</span>
@@ -20,25 +29,41 @@ const isMobileMenuOpen = ref(false)
           </NuxtLink>
 
           <!-- Menu główne (Desktop) -->
-          <nav class="hidden md:flex lg:absolute lg:left-1/2 lg:-translate-x-1/2 items-center gap-1">
-            <UButton to="/#uslugi" color="neutral" variant="ghost">Usługi</UButton>
-            <UButton to="/#jak-to-dziala" color="neutral" variant="ghost">Jak to działa</UButton>
-            <UButton to="/status" color="neutral" variant="ghost">Sprawdź status</UButton>
-            <UButton to="/kontakt" color="neutral" variant="ghost">Kontakt</UButton>
+          <nav
+            class="hidden items-center gap-1 lg:flex xl:absolute xl:left-1/2 xl:-translate-x-1/2"
+          >
+            <UButton to="/" color="neutral" variant="ghost"
+              >Strona główna</UButton
+            >
+            <UButton to="/#uslugi" color="neutral" variant="ghost"
+              >Usługi</UButton
+            >
+            <UButton to="/#jak-to-dziala" color="neutral" variant="ghost"
+              >Jak to działa</UButton
+            >
+            <UButton to="/status" color="neutral" variant="ghost"
+              >Sprawdź status</UButton
+            >
+            <UButton to="/kontakt" color="neutral" variant="ghost"
+              >Kontakt</UButton
+            >
           </nav>
         </div>
 
         <!-- Akcje po prawej -->
-        <div class="flex items-center gap-1 sm:gap-2 shrink-0">
+        <div class="flex shrink-0 items-center gap-1 sm:gap-2">
           <!-- Przełącznik Light / Dark mode -->
           <UButton
             color="neutral"
             variant="ghost"
             aria-label="Przełącz motyw"
-            @click="$colorMode.preference = $colorMode.value === 'dark' ? 'light' : 'dark'"
+            @click="
+              $colorMode.preference
+                = $colorMode.value === 'dark' ? 'light' : 'dark'
+            "
           >
-            <UIcon name="i-lucide-moon" class="w-5 h-5 dark:hidden" />
-            <UIcon name="i-lucide-sun" class="w-5 h-5 hidden dark:block" />
+            <UIcon name="i-lucide-moon" class="h-5 w-5 dark:hidden" />
+            <UIcon name="i-lucide-sun" class="hidden h-5 w-5 dark:block" />
           </UButton>
 
           <UButton
@@ -47,14 +72,18 @@ const isMobileMenuOpen = ref(false)
             variant="outline"
             icon="i-lucide-user"
             aria-label="Strefa Klienta"
-            class="bg-(--ui-bg-accented)/70 hover:bg-(--ui-bg-accented) text-(--ui-text)"
+            class="bg-(--ui-bg-accented)/70 text-(--ui-text) hover:bg-(--ui-bg-accented)"
           >
             <span class="hidden sm:inline">Strefa Klienta</span>
           </UButton>
 
-          <UButton to="/rezerwacja" color="primary" icon="i-lucide-calendar-plus" class="font-semibold">
+          <UButton
+            to="/rezerwacja"
+            color="primary"
+            icon="i-lucide-calendar-plus"
+            class="font-semibold"
+          >
             <span class="hidden sm:inline">Umów wizytę</span>
-            <span class="sm:hidden">Wizyta</span>
           </UButton>
 
           <!-- Przycisk otwierający menu mobilne (tylko poniżej md) -->
@@ -62,7 +91,7 @@ const isMobileMenuOpen = ref(false)
             color="neutral"
             variant="ghost"
             icon="i-lucide-menu"
-            class="md:hidden"
+            class="lg:hidden"
             aria-label="Otwórz menu"
             @click="isMobileMenuOpen = true"
           />
@@ -74,6 +103,18 @@ const isMobileMenuOpen = ref(false)
     <USlideover v-model:open="isMobileMenuOpen" title="Menu" side="right">
       <template #body>
         <div class="flex flex-col gap-2">
+          <UButton
+            to="/"
+            color="neutral"
+            variant="ghost"
+            size="lg"
+            icon="i-lucide-house"
+            class="justify-start"
+            @click="isMobileMenuOpen = false"
+          >
+            Storna główna
+          </UButton>
+
           <UButton
             to="/#uslugi"
             color="neutral"
@@ -142,7 +183,7 @@ const isMobileMenuOpen = ref(false)
             color="primary"
             size="lg"
             icon="i-lucide-calendar-plus"
-            class="justify-center font-semibold mt-1"
+            class="mt-1 justify-center font-semibold"
             @click="isMobileMenuOpen = false"
           >
             Umów wizytę
@@ -157,24 +198,39 @@ const isMobileMenuOpen = ref(false)
     </main>
 
     <!-- Stopka -->
-    <footer class="border-t bg-(--ui-bg-muted) border-(--ui-border) py-10 mt-16">
+    <footer
+      class="mt-16 border-t border-(--ui-border) bg-(--ui-bg-muted) py-10"
+    >
       <div
-        class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 md:grid-cols-3 items-center gap-6 text-sm text-(--ui-text-muted)"
+        class="mx-auto grid max-w-7xl grid-cols-1 items-center gap-6 px-4 text-sm text-(--ui-text-muted) sm:px-6 md:grid-cols-3 lg:px-8"
       >
         <!-- Lewa kolumna: Logo -->
-        <div class="flex items-center justify-center md:justify-start gap-2 font-semibold text-(--ui-text)">
-          <UIcon name="i-lucide-wrench" class="w-4 h-4 text-fire-500" />
+        <div
+          class="flex items-center justify-center gap-2 font-semibold text-(--ui-text) md:justify-start"
+        >
+          <UIcon name="i-lucide-wrench" class="text-fire-500 h-4 w-4" />
           <span>GearFlow Auto Service</span>
         </div>
 
         <!-- Środkowa kolumna: Prawa zastrzeżone -->
-        <p class="text-center">&copy; {{ new Date().getFullYear() }} GearFlow. Wszelkie prawa zastrzeżone.</p>
+        <p class="text-center">
+          &copy; {{ new Date().getFullYear() }} GearFlow. Wszelkie prawa
+          zastrzeżone.
+        </p>
 
         <!-- Prawa kolumna: Linki jeden pod drugim -->
-        <div class="flex flex-col items-center md:items-end gap-2">
-          <NuxtLink to="/rezerwacja" class="hover:text-(--ui-primary) transition">Zgłoś usterkę</NuxtLink>
-          <NuxtLink to="/kontakt" class="hover:text-(--ui-primary) transition">Formularz kontaktowy</NuxtLink>
-          <NuxtLink to="/panel" class="hover:text-(--ui-primary) transition">Panel pracownika</NuxtLink>
+        <div class="flex flex-col items-center gap-2 md:items-end">
+          <NuxtLink
+            to="/rezerwacja"
+            class="transition hover:text-(--ui-primary)"
+            >Zgłoś usterkę</NuxtLink
+          >
+          <NuxtLink to="/kontakt" class="transition hover:text-(--ui-primary)"
+            >Formularz kontaktowy</NuxtLink
+          >
+          <NuxtLink to="/panel" class="transition hover:text-(--ui-primary)"
+            >Panel pracownika</NuxtLink
+          >
         </div>
       </div>
     </footer>

@@ -10,6 +10,8 @@ public partial class EstimateItem
 
     public int WorkOrderId { get; set; }
 
+    public int? ServiceId { get; set; }
+
     public string ItemType { get; set; } = null!;
 
     public string Name { get; set; } = null!;
@@ -21,6 +23,9 @@ public partial class EstimateItem
     public int VatRate { get; set; }
 
     public decimal TotalGross { get; set; }
+
+    [JsonIgnore]
+    public virtual Service? Service { get; set; }
 
     [JsonIgnore]
     public virtual WorkOrder WorkOrder { get; set; } = null!;

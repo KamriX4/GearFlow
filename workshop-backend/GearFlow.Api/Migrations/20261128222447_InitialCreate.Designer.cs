@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace GearFlow.Api.Migrations
 {
     [DbContext(typeof(GearFlowDbContext))]
-    [Migration("20261127110817_InitialCreate")]
+    [Migration("20261128222447_InitialCreate")]
     partial class InitialCreate
     {
         /// <inheritdoc />
@@ -24,6 +24,21 @@ namespace GearFlow.Api.Migrations
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
+
+            modelBuilder.Entity("BookingCategories", b =>
+                {
+                    b.Property<int>("BookingId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ServiceCategoryId")
+                        .HasColumnType("int");
+
+                    b.HasKey("BookingId", "ServiceCategoryId");
+
+                    b.HasIndex("ServiceCategoryId");
+
+                    b.ToTable("BookingCategories", (string)null);
+                });
 
             modelBuilder.Entity("GearFlow.Api.Models.Booking", b =>
                 {
@@ -62,9 +77,6 @@ namespace GearFlow.Api.Migrations
                     b.Property<DateTime>("PreferredDate")
                         .HasColumnType("datetime2");
 
-                    b.Property<int>("ServiceId")
-                        .HasColumnType("int");
-
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(25)
@@ -78,8 +90,6 @@ namespace GearFlow.Api.Migrations
                         .HasName("PK__Bookings__3214EC074DA4E2ED");
 
                     b.HasIndex("ClientId");
-
-                    b.HasIndex("ServiceId");
 
                     b.HasIndex("VehicleId");
 
@@ -146,6 +156,9 @@ namespace GearFlow.Api.Migrations
                     b.Property<decimal>("Quantity")
                         .HasColumnType("decimal(10, 2)");
 
+                    b.Property<int?>("ServiceId")
+                        .HasColumnType("int");
+
                     b.Property<decimal>("TotalGross")
                         .HasColumnType("decimal(10, 2)");
 
@@ -162,6 +175,8 @@ namespace GearFlow.Api.Migrations
 
                     b.HasKey("Id")
                         .HasName("PK__Estimate__3214EC07F63C6736");
+
+                    b.HasIndex("ServiceId");
 
                     b.HasIndex("WorkOrderId");
 
@@ -250,10 +265,6 @@ namespace GearFlow.Api.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
-                    b.Property<string>("Category")
-                        .HasMaxLength(50)
-                        .HasColumnType("nvarchar(50)");
-
                     b.Property<int>("DefaultVatRate")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int")
@@ -279,10 +290,51 @@ namespace GearFlow.Api.Migrations
                         .HasMaxLength(150)
                         .HasColumnType("nvarchar(150)");
 
+                    b.Property<int>("ServiceCategoryId")
+                        .HasColumnType("int");
+
                     b.HasKey("Id")
                         .HasName("PK__Services__3214EC07DF31A14E");
 
+                    b.HasIndex("ServiceCategoryId");
+
                     b.ToTable("Services");
+                });
+
+            modelBuilder.Entity("GearFlow.Api.Models.ServiceCategory", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(50)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Slug")
+                        .IsUnique();
+
+                    b.ToTable("ServiceCategories");
                 });
 
             modelBuilder.Entity("GearFlow.Api.Models.User", b =>
@@ -442,10 +494,6 @@ namespace GearFlow.Api.Migrations
                         .IsUnicode(false)
                         .HasColumnType("varchar(25)");
 
-                    b.Property<string>("FaultCategory")
-                        .HasMaxLength(50)
-                        .HasColumnType("nvarchar(50)");
-
                     b.Property<string>("GuestPhone")
                         .HasMaxLength(20)
                         .IsUnicode(false)
@@ -477,6 +525,9 @@ namespace GearFlow.Api.Migrations
                     b.Property<int?>("ReleaseMileage")
                         .HasColumnType("int");
 
+                    b.Property<int?>("ServiceCategoryId")
+                        .HasColumnType("int");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(30)
@@ -504,6 +555,8 @@ namespace GearFlow.Api.Migrations
 
                     b.HasIndex("MechanicId");
 
+                    b.HasIndex("ServiceCategoryId");
+
                     b.HasIndex("VehicleId");
 
                     b.HasIndex(new[] { "OrderNumber" }, "UQ__WorkOrde__CAC5E74373BBC72C")
@@ -515,18 +568,26 @@ namespace GearFlow.Api.Migrations
                     b.ToTable("WorkOrders");
                 });
 
+            modelBuilder.Entity("BookingCategories", b =>
+                {
+                    b.HasOne("GearFlow.Api.Models.Booking", null)
+                        .WithMany()
+                        .HasForeignKey("BookingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("GearFlow.Api.Models.ServiceCategory", null)
+                        .WithMany()
+                        .HasForeignKey("ServiceCategoryId")
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("GearFlow.Api.Models.Booking", b =>
                 {
                     b.HasOne("GearFlow.Api.Models.User", "Client")
                         .WithMany("Bookings")
                         .HasForeignKey("ClientId")
                         .HasConstraintName("FK__Bookings__Client__4E88ABD4");
-
-                    b.HasOne("GearFlow.Api.Models.Service", "Service")
-                        .WithMany("Bookings")
-                        .HasForeignKey("ServiceId")
-                        .IsRequired()
-                        .HasConstraintName("FK__Bookings__Servic__5070F446");
 
                     b.HasOne("GearFlow.Api.Models.Vehicle", "Vehicle")
                         .WithMany("Bookings")
@@ -536,18 +597,23 @@ namespace GearFlow.Api.Migrations
 
                     b.Navigation("Client");
 
-                    b.Navigation("Service");
-
                     b.Navigation("Vehicle");
                 });
 
             modelBuilder.Entity("GearFlow.Api.Models.EstimateItem", b =>
                 {
+                    b.HasOne("GearFlow.Api.Models.Service", "Service")
+                        .WithMany()
+                        .HasForeignKey("ServiceId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("GearFlow.Api.Models.WorkOrder", "WorkOrder")
                         .WithMany("EstimateItems")
                         .HasForeignKey("WorkOrderId")
                         .IsRequired()
                         .HasConstraintName("FK__EstimateI__WorkO__5629CD9C");
+
+                    b.Navigation("Service");
 
                     b.Navigation("WorkOrder");
                 });
@@ -580,6 +646,16 @@ namespace GearFlow.Api.Migrations
                     b.Navigation("Author");
 
                     b.Navigation("WorkOrder");
+                });
+
+            modelBuilder.Entity("GearFlow.Api.Models.Service", b =>
+                {
+                    b.HasOne("GearFlow.Api.Models.ServiceCategory", "ServiceCategory")
+                        .WithMany("Services")
+                        .HasForeignKey("ServiceCategoryId")
+                        .IsRequired();
+
+                    b.Navigation("ServiceCategory");
                 });
 
             modelBuilder.Entity("GearFlow.Api.Models.Vehicle", b =>
@@ -615,6 +691,11 @@ namespace GearFlow.Api.Migrations
                         .HasForeignKey("MechanicId")
                         .HasConstraintName("FK__WorkOrder__Mecha__5535A963");
 
+                    b.HasOne("GearFlow.Api.Models.ServiceCategory", "ServiceCategory")
+                        .WithMany("WorkOrders")
+                        .HasForeignKey("ServiceCategoryId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("GearFlow.Api.Models.Vehicle", "Vehicle")
                         .WithMany("WorkOrders")
                         .HasForeignKey("VehicleId")
@@ -629,6 +710,8 @@ namespace GearFlow.Api.Migrations
 
                     b.Navigation("Mechanic");
 
+                    b.Navigation("ServiceCategory");
+
                     b.Navigation("Vehicle");
                 });
 
@@ -637,9 +720,11 @@ namespace GearFlow.Api.Migrations
                     b.Navigation("WorkOrders");
                 });
 
-            modelBuilder.Entity("GearFlow.Api.Models.Service", b =>
+            modelBuilder.Entity("GearFlow.Api.Models.ServiceCategory", b =>
                 {
-                    b.Navigation("Bookings");
+                    b.Navigation("Services");
+
+                    b.Navigation("WorkOrders");
                 });
 
             modelBuilder.Entity("GearFlow.Api.Models.User", b =>

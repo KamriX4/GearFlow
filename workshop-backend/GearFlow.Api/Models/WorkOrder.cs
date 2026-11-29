@@ -22,6 +22,8 @@ public partial class WorkOrder
 
     public int? MechanicId { get; set; }
 
+    public int? ServiceCategoryId { get; set; }
+
     public string? GuestPhone { get; set; }
 
     public string Status { get; set; } = null!;
@@ -29,8 +31,6 @@ public partial class WorkOrder
     public int IntakeMileage { get; set; }
 
     public int? ReleaseMileage { get; set; }
-
-    public string? FaultCategory { get; set; }
 
     public string? ClientFaultDescription { get; set; }
 
@@ -68,6 +68,9 @@ public partial class WorkOrder
 
     [JsonIgnore]
     public virtual ICollection<OrderComment> OrderComments { get; set; } = new List<OrderComment>();
+
+    [JsonIgnore]
+    public virtual ServiceCategory? ServiceCategory { get; set; }
 
     [JsonIgnore]
     public virtual Vehicle Vehicle { get; set; } = null!;

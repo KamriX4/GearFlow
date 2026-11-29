@@ -27,6 +27,8 @@ public partial class GearFlowDbContext : DbContext
 
     public virtual DbSet<Service> Services { get; set; }
 
+    public virtual DbSet<ServiceCategory> ServiceCategories { get; set; }
+
     public virtual DbSet<User> Users { get; set; }
 
     public virtual DbSet<Vehicle> Vehicles { get; set; }
@@ -55,15 +57,27 @@ public partial class GearFlowDbContext : DbContext
                 .HasForeignKey(d => d.ClientId)
                 .HasConstraintName("FK__Bookings__Client__4E88ABD4");
 
-            entity.HasOne(d => d.Service).WithMany(p => p.Bookings)
-                .HasForeignKey(d => d.ServiceId)
-                .OnDelete(DeleteBehavior.ClientSetNull)
-                .HasConstraintName("FK__Bookings__Servic__5070F446");
-
             entity.HasOne(d => d.Vehicle).WithMany(p => p.Bookings)
                 .HasForeignKey(d => d.VehicleId)
                 .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("FK__Bookings__Vehicl__4F7CD00D");
+
+            entity.HasMany(d => d.Categories).WithMany(p => p.Bookings)
+                .UsingEntity<Dictionary<string, object>>(
+                    "BookingCategories",
+                    r => r.HasOne<ServiceCategory>()
+                        .WithMany()
+                        .HasForeignKey("ServiceCategoryId")
+                        .OnDelete(DeleteBehavior.ClientSetNull),
+                    l => l.HasOne<Booking>()
+                        .WithMany()
+                        .HasForeignKey("BookingId")
+                        .OnDelete(DeleteBehavior.Cascade),
+                    j =>
+                    {
+                        j.HasKey("BookingId", "ServiceCategoryId");
+                        j.ToTable("BookingCategories");
+                    });
         });
 
         modelBuilder.Entity<ContactMessage>(entity =>
@@ -92,6 +106,10 @@ public partial class GearFlowDbContext : DbContext
             entity.Property(e => e.TotalGross).HasColumnType("decimal(10, 2)");
             entity.Property(e => e.UnitPriceNet).HasColumnType("decimal(10, 2)");
             entity.Property(e => e.VatRate).HasDefaultValue(23);
+
+            entity.HasOne(d => d.Service).WithMany()
+                .HasForeignKey(d => d.ServiceId)
+                .OnDelete(DeleteBehavior.SetNull);
 
             entity.HasOne(d => d.WorkOrder).WithMany(p => p.EstimateItems)
                 .HasForeignKey(d => d.WorkOrderId)
@@ -134,16 +152,33 @@ public partial class GearFlowDbContext : DbContext
                 .HasConstraintName("FK__OrderComm__WorkO__571DF1D5");
         });
 
+        modelBuilder.Entity<ServiceCategory>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+
+            entity.HasIndex(e => e.Slug).IsUnique();
+
+            entity.Property(e => e.Slug)
+                .HasMaxLength(50)
+                .IsUnicode(false);
+            entity.Property(e => e.Name).HasMaxLength(100);
+            entity.Property(e => e.Description).HasMaxLength(300);
+            entity.Property(e => e.IsActive).HasDefaultValue(true);
+        });
+
         modelBuilder.Entity<Service>(entity =>
         {
             entity.HasKey(e => e.Id).HasName("PK__Services__3214EC07DF31A14E");
 
-            entity.Property(e => e.Category).HasMaxLength(50);
             entity.Property(e => e.DefaultVatRate).HasDefaultValue(23);
             entity.Property(e => e.Description).HasMaxLength(500);
             entity.Property(e => e.EstimatedPrice).HasColumnType("decimal(10, 2)");
             entity.Property(e => e.IsActive).HasDefaultValue(true);
             entity.Property(e => e.Name).HasMaxLength(150);
+
+            entity.HasOne(d => d.ServiceCategory).WithMany(p => p.Services)
+                .HasForeignKey(d => d.ServiceCategoryId)
+                .OnDelete(DeleteBehavior.ClientSetNull);
         });
 
         modelBuilder.Entity<User>(entity =>
@@ -207,7 +242,6 @@ public partial class GearFlowDbContext : DbContext
             entity.Property(e => e.EstimateStatus)
                 .HasMaxLength(25)
                 .IsUnicode(false);
-            entity.Property(e => e.FaultCategory).HasMaxLength(50);
             entity.Property(e => e.GuestPhone)
                 .HasMaxLength(20)
                 .IsUnicode(false);
@@ -237,6 +271,10 @@ public partial class GearFlowDbContext : DbContext
             entity.HasOne(d => d.Mechanic).WithMany(p => p.WorkOrderMechanics)
                 .HasForeignKey(d => d.MechanicId)
                 .HasConstraintName("FK__WorkOrder__Mecha__5535A963");
+
+            entity.HasOne(d => d.ServiceCategory).WithMany(p => p.WorkOrders)
+                .HasForeignKey(d => d.ServiceCategoryId)
+                .OnDelete(DeleteBehavior.SetNull);
 
             entity.HasOne(d => d.Vehicle).WithMany(p => p.WorkOrders)
                 .HasForeignKey(d => d.VehicleId)

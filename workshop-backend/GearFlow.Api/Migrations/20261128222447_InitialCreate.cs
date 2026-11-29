@@ -29,22 +29,19 @@ namespace GearFlow.Api.Migrations
                 });
 
             migrationBuilder.CreateTable(
-                name: "Services",
+                name: "ServiceCategories",
                 columns: table => new
                 {
                     Id = table.Column<int>(type: "int", nullable: false)
                         .Annotation("SqlServer:Identity", "1, 1"),
-                    Category = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: true),
-                    Name = table.Column<string>(type: "nvarchar(150)", maxLength: 150, nullable: false),
-                    Description = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: true),
-                    EstimatedPrice = table.Column<decimal>(type: "decimal(10,2)", nullable: true),
-                    DefaultVatRate = table.Column<int>(type: "int", nullable: false, defaultValue: 23),
-                    EstimatedDurationMinutes = table.Column<int>(type: "int", nullable: true),
+                    Slug = table.Column<string>(type: "varchar(50)", unicode: false, maxLength: 50, nullable: false),
+                    Name = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
+                    Description = table.Column<string>(type: "nvarchar(300)", maxLength: 300, nullable: true),
                     IsActive = table.Column<bool>(type: "bit", nullable: false, defaultValue: true)
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK__Services__3214EC07DF31A14E", x => x.Id);
+                    table.PrimaryKey("PK_ServiceCategories", x => x.Id);
                 });
 
             migrationBuilder.CreateTable(
@@ -64,6 +61,30 @@ namespace GearFlow.Api.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK__Users__3214EC07628D1F28", x => x.Id);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "Services",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    ServiceCategoryId = table.Column<int>(type: "int", nullable: false),
+                    Name = table.Column<string>(type: "nvarchar(150)", maxLength: 150, nullable: false),
+                    Description = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: true),
+                    EstimatedPrice = table.Column<decimal>(type: "decimal(10,2)", nullable: true),
+                    DefaultVatRate = table.Column<int>(type: "int", nullable: false, defaultValue: 23),
+                    EstimatedDurationMinutes = table.Column<int>(type: "int", nullable: true),
+                    IsActive = table.Column<bool>(type: "bit", nullable: false, defaultValue: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK__Services__3214EC07DF31A14E", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_Services_ServiceCategories_ServiceCategoryId",
+                        column: x => x.ServiceCategoryId,
+                        principalTable: "ServiceCategories",
+                        principalColumn: "Id");
                 });
 
             migrationBuilder.CreateTable(
@@ -104,7 +125,6 @@ namespace GearFlow.Api.Migrations
                         .Annotation("SqlServer:Identity", "1, 1"),
                     ClientId = table.Column<int>(type: "int", nullable: true),
                     VehicleId = table.Column<int>(type: "int", nullable: false),
-                    ServiceId = table.Column<int>(type: "int", nullable: false),
                     PreferredDate = table.Column<DateTime>(type: "datetime2", nullable: false),
                     FaultDescription = table.Column<string>(type: "nvarchar(1000)", maxLength: 1000, nullable: false),
                     ContactPhone = table.Column<string>(type: "varchar(20)", unicode: false, maxLength: 20, nullable: false),
@@ -122,14 +142,32 @@ namespace GearFlow.Api.Migrations
                         principalTable: "Users",
                         principalColumn: "Id");
                     table.ForeignKey(
-                        name: "FK__Bookings__Servic__5070F446",
-                        column: x => x.ServiceId,
-                        principalTable: "Services",
-                        principalColumn: "Id");
-                    table.ForeignKey(
                         name: "FK__Bookings__Vehicl__4F7CD00D",
                         column: x => x.VehicleId,
                         principalTable: "Vehicles",
+                        principalColumn: "Id");
+                });
+
+            migrationBuilder.CreateTable(
+                name: "BookingCategories",
+                columns: table => new
+                {
+                    BookingId = table.Column<int>(type: "int", nullable: false),
+                    ServiceCategoryId = table.Column<int>(type: "int", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_BookingCategories", x => new { x.BookingId, x.ServiceCategoryId });
+                    table.ForeignKey(
+                        name: "FK_BookingCategories_Bookings_BookingId",
+                        column: x => x.BookingId,
+                        principalTable: "Bookings",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                    table.ForeignKey(
+                        name: "FK_BookingCategories_ServiceCategories_ServiceCategoryId",
+                        column: x => x.ServiceCategoryId,
+                        principalTable: "ServiceCategories",
                         principalColumn: "Id");
                 });
 
@@ -146,11 +184,11 @@ namespace GearFlow.Api.Migrations
                     ClientId = table.Column<int>(type: "int", nullable: true),
                     AdvisorId = table.Column<int>(type: "int", nullable: false),
                     MechanicId = table.Column<int>(type: "int", nullable: true),
+                    ServiceCategoryId = table.Column<int>(type: "int", nullable: true),
                     GuestPhone = table.Column<string>(type: "varchar(20)", unicode: false, maxLength: 20, nullable: true),
                     Status = table.Column<string>(type: "varchar(30)", unicode: false, maxLength: 30, nullable: false),
                     IntakeMileage = table.Column<int>(type: "int", nullable: false),
                     ReleaseMileage = table.Column<int>(type: "int", nullable: true),
-                    FaultCategory = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: true),
                     ClientFaultDescription = table.Column<string>(type: "nvarchar(1000)", maxLength: 1000, nullable: true),
                     MechanicDiagnosis = table.Column<string>(type: "nvarchar(1500)", maxLength: 1500, nullable: true),
                     PartsToReplaceNote = table.Column<string>(type: "nvarchar(1500)", maxLength: 1500, nullable: true),
@@ -163,6 +201,12 @@ namespace GearFlow.Api.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK__WorkOrde__3214EC0758E0B68F", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_WorkOrders_ServiceCategories_ServiceCategoryId",
+                        column: x => x.ServiceCategoryId,
+                        principalTable: "ServiceCategories",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
                     table.ForeignKey(
                         name: "FK__WorkOrder__Advis__5441852A",
                         column: x => x.AdvisorId,
@@ -197,6 +241,7 @@ namespace GearFlow.Api.Migrations
                     Id = table.Column<int>(type: "int", nullable: false)
                         .Annotation("SqlServer:Identity", "1, 1"),
                     WorkOrderId = table.Column<int>(type: "int", nullable: false),
+                    ServiceId = table.Column<int>(type: "int", nullable: true),
                     ItemType = table.Column<string>(type: "varchar(15)", unicode: false, maxLength: 15, nullable: false),
                     Name = table.Column<string>(type: "nvarchar(250)", maxLength: 250, nullable: false),
                     Quantity = table.Column<decimal>(type: "decimal(10,2)", nullable: false),
@@ -207,6 +252,12 @@ namespace GearFlow.Api.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK__Estimate__3214EC07F63C6736", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_EstimateItems_Services_ServiceId",
+                        column: x => x.ServiceId,
+                        principalTable: "Services",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
                     table.ForeignKey(
                         name: "FK__EstimateI__WorkO__5629CD9C",
                         column: x => x.WorkOrderId,
@@ -264,19 +315,24 @@ namespace GearFlow.Api.Migrations
                 });
 
             migrationBuilder.CreateIndex(
+                name: "IX_BookingCategories_ServiceCategoryId",
+                table: "BookingCategories",
+                column: "ServiceCategoryId");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_Bookings_ClientId",
                 table: "Bookings",
                 column: "ClientId");
 
             migrationBuilder.CreateIndex(
-                name: "IX_Bookings_ServiceId",
-                table: "Bookings",
-                column: "ServiceId");
-
-            migrationBuilder.CreateIndex(
                 name: "IX_Bookings_VehicleId",
                 table: "Bookings",
                 column: "VehicleId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_EstimateItems_ServiceId",
+                table: "EstimateItems",
+                column: "ServiceId");
 
             migrationBuilder.CreateIndex(
                 name: "IX_EstimateItems_WorkOrderId",
@@ -297,6 +353,17 @@ namespace GearFlow.Api.Migrations
                 name: "IX_OrderComments_WorkOrderId",
                 table: "OrderComments",
                 column: "WorkOrderId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ServiceCategories_Slug",
+                table: "ServiceCategories",
+                column: "Slug",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Services_ServiceCategoryId",
+                table: "Services",
+                column: "ServiceCategoryId");
 
             migrationBuilder.CreateIndex(
                 name: "UQ__Users__A9D10534C3DEC820",
@@ -330,6 +397,11 @@ namespace GearFlow.Api.Migrations
                 column: "MechanicId");
 
             migrationBuilder.CreateIndex(
+                name: "IX_WorkOrders_ServiceCategoryId",
+                table: "WorkOrders",
+                column: "ServiceCategoryId");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_WorkOrders_VehicleId",
                 table: "WorkOrders",
                 column: "VehicleId");
@@ -351,6 +423,9 @@ namespace GearFlow.Api.Migrations
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.DropTable(
+                name: "BookingCategories");
+
+            migrationBuilder.DropTable(
                 name: "ContactMessages");
 
             migrationBuilder.DropTable(
@@ -363,13 +438,16 @@ namespace GearFlow.Api.Migrations
                 name: "OrderComments");
 
             migrationBuilder.DropTable(
+                name: "Services");
+
+            migrationBuilder.DropTable(
                 name: "WorkOrders");
 
             migrationBuilder.DropTable(
-                name: "Bookings");
+                name: "ServiceCategories");
 
             migrationBuilder.DropTable(
-                name: "Services");
+                name: "Bookings");
 
             migrationBuilder.DropTable(
                 name: "Vehicles");

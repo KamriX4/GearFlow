@@ -12,8 +12,6 @@ public partial class Booking
 
     public int VehicleId { get; set; }
 
-    public int ServiceId { get; set; }
-
     public DateTime PreferredDate { get; set; }
 
     public string FaultDescription { get; set; } = null!;
@@ -32,10 +30,10 @@ public partial class Booking
     public virtual User? Client { get; set; }
 
     [JsonIgnore]
-    public virtual Service Service { get; set; } = null!;
+    public virtual Vehicle Vehicle { get; set; } = null!;
 
     [JsonIgnore]
-    public virtual Vehicle Vehicle { get; set; } = null!;
+    public virtual ICollection<ServiceCategory> Categories { get; set; } = new List<ServiceCategory>();
 
     [JsonIgnore]
     public virtual ICollection<WorkOrder> WorkOrders { get; set; } = new List<WorkOrder>();

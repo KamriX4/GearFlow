@@ -8,7 +8,7 @@ public partial class Service
 {
     public int Id { get; set; }
 
-    public string? Category { get; set; }
+    public int ServiceCategoryId { get; set; }
 
     public string Name { get; set; } = null!;
 
@@ -23,5 +23,5 @@ public partial class Service
     public bool IsActive { get; set; }
 
     [JsonIgnore]
-    public virtual ICollection<Booking> Bookings { get; set; } = new List<Booking>();
+    public virtual ServiceCategory ServiceCategory { get; set; } = null!;
 }
