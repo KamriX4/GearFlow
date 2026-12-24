@@ -49,6 +49,21 @@ export default defineNuxtConfig({
 
   compatibilityDate: '2026-06-30',
 
+  vite: {
+    optimizeDeps: {
+      include: ['@nuxt/ui > reka-ui']
+    }
+  },
+
+  hooks: {
+    'vite:extendConfig'(config, { isClient }) {
+      if (!isClient) return
+      // Nuxt UI dodaje reka-ui do transpile, przez co Vite pomija je przy optymalizacji.
+      const deps = config.environments?.client?.optimizeDeps ?? config.optimizeDeps
+      if (deps?.exclude) deps.exclude = deps.exclude.filter(name => name !== 'reka-ui')
+    }
+  },
+
   eslint: {
     config: {
       stylistic: {

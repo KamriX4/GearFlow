@@ -51,7 +51,9 @@ const {
 } = useBookingForm()
 
 const categoriesReady = ref(false)
-onMounted(() => { categoriesReady.value = true })
+onMounted(() => {
+  categoriesReady.value = true
+})
 </script>
 
 <template>
@@ -397,7 +399,8 @@ onMounted(() => { categoriesReady.value = true })
                   W weekendy warsztat jest zamknięty — auto możesz zostawić na
                   placu, a kluczyki wrzucić do skrytki przy biurze (przyjęcie w
                   poniedziałek
-                  <strong>{{ effectiveBookingDate }}</strong>, w pierwszym wolnym terminie).
+                  <strong>{{ effectiveBookingDate }}</strong
+                  >, w pierwszym wolnym terminie).
                 </p>
                 <p v-else class="mt-1.5 text-[11px] text-(--ui-text-muted)">
                   Przyjęcie auta i krótkie omówienie usterki z doradcą trwa ok.
@@ -415,31 +418,22 @@ onMounted(() => { categoriesReady.value = true })
                   <span class="text-primary">*</span>
                 </label>
 
-                <UButton
-                  v-if="dropOffInLocker && !isWeekend"
-                  type="button"
-                  variant="outline"
-                  @click="toggleLocker"
-                >
-                  Zrezygnuj ze skrytki
-                </UButton>
                 <p v-if="loadingSlots" role="status">Sprawdzam dostępność…</p>
                 <div v-else-if="availabilityError" role="alert">
                   Nie udało się sprawdzić dostępności.
-                  <UButton type="button" @click="retryAvailability">Spróbuj ponownie</UButton>
-                </div>
-                <div v-else-if="isDayFull" class="text-xs text-(--ui-text-muted)">
-                  Brak dostępnych terminów dla wybranej daty.
+                  <UButton type="button" @click="retryAvailability"
+                    >Spróbuj ponownie</UButton
+                  >
                 </div>
 
                 <div v-else-if="selectedDate" class="space-y-3">
-                  <div v-if="!dropOffInLocker" class="grid grid-cols-3 gap-2">
+                  <div class="grid grid-cols-3 gap-2">
                     <button
                       v-for="slot in availableSlots"
                       :key="slot"
                       type="button"
                       :disabled="fullSlots.includes(slot) || loadingSlots"
-                      :aria-pressed="selectedTime === slot"
+                      :aria-pressed="selectedTime === slot && !dropOffInLocker"
                       class="cursor-pointer rounded-lg border border-(--ui-border) bg-(--ui-bg) py-2.5 text-center text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40"
                       :class="
                         selectedTime === slot && !dropOffInLocker
@@ -453,12 +447,13 @@ onMounted(() => { categoriesReady.value = true })
                   </div>
 
                   <button
-                    v-if="isLockerAvailable && (!dropOffInLocker || isWeekend)"
+                    v-if="isLockerAvailable || dropOffInLocker"
                     type="button"
+                    :aria-pressed="dropOffInLocker"
                     class="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-(--ui-border) bg-(--ui-bg) px-3 py-2.5 text-left text-xs font-medium transition"
                     :class="
                       dropOffInLocker
-                        ? 'border-primary! ring-primary/10 text-primary ring-1'
+                        ? 'border-primary! ring-primary/10 ring-1'
                         : 'text-(--ui-text-muted) hover:bg-(--ui-bg-muted)'
                     "
                     @click="toggleLocker"
@@ -471,10 +466,13 @@ onMounted(() => { categoriesReady.value = true })
                     </span>
                     <span v-else>
                       Zostawię auto poza godzinami pracy, a kluczyki wrzucę do
-                      skrytki przy biurze
-                      (przyjęcie w kolejny dzień roboczy)
+                      skrytki przy biurze (przyjęcie w kolejny dzień roboczy)
                     </span>
                   </button>
+
+                  <p v-if="isDayFull" class="text-xs text-(--ui-text-muted)">
+                    Brak dostępnych terminów dla wybranej daty.
+                  </p>
 
                   <p
                     v-if="shouldShowError('time')"

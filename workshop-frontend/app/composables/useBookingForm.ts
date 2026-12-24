@@ -5,7 +5,9 @@ interface Availability {
 }
 
 function tomorrow() {
-  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Warsaw' }).format()
+  const today = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Europe/Warsaw'
+  }).format()
   const date = new Date(today + 'T12:00:00Z')
   date.setUTCDate(date.getUTCDate() + 1)
   return date.toISOString().slice(0, 10)
@@ -43,12 +45,15 @@ export function useBookingForm() {
 
   // Termin
   const initial = useState<{ date: string; slots: Availability } | null>(
-    'booking-initial', () => null
+    'booking-initial',
+    () => null
   )
-  const minDate = ref(initial.value?.date ?? '')
-  const selectedDate = ref(minDate.value)
+  const defaultDate = tomorrow()
+  const minDate = ref(initial.value?.date ?? defaultDate)
+  const selectedDate = ref(initial.value?.date ?? defaultDate)
   const selectedTime = ref('')
   const dropOffInLocker = ref(false)
+  const pendingSlot = ref('')
 
   // Dostępność z API
   const isDayFull = ref(false)
@@ -60,7 +65,11 @@ export function useBookingForm() {
   }
 
   function localDate(d: Date) {
-    return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-')
+    return [
+      d.getFullYear(),
+      String(d.getMonth() + 1).padStart(2, '0'),
+      String(d.getDate()).padStart(2, '0')
+    ].join('-')
   }
   const fullSlots = ref<string[]>([])
   const loadingSlots = ref(true)
@@ -114,7 +123,13 @@ export function useBookingForm() {
 
   // Pierwszy wolny slot w docelowym dniu (dla skrytki, jeśli 08:00 jest już pełne)
   const firstFreeSlot = computed<string>(() => {
-    if (!selectedDate.value || loadingSlots.value || availabilityError.value || isDayFull.value) return ''
+    if (
+      !selectedDate.value ||
+      loadingSlots.value ||
+      availabilityError.value ||
+      isDayFull.value
+    )
+      return ''
     return availableSlots.find((slot) => !fullSlots.value.includes(slot)) ?? ''
   })
 
@@ -138,7 +153,9 @@ export function useBookingForm() {
     remainingDaily.value = slots.remainingDaily
     fullSlots.value = slots.fullSlots
     loadingSlots.value = false
-    if (dropOffInLocker.value) selectedTime.value = firstFreeSlot.value
+    if (dropOffInLocker.value && !pendingSlot.value) {
+      selectedTime.value = firstFreeSlot.value
+    }
   }
 
   // Automatyczne zaznaczenie kategorii z ?kategoria=slug
@@ -160,35 +177,29 @@ export function useBookingForm() {
     { immediate: true }
   )
 
-  // Reakcja na zmianę daty w kalendarzu
-  watch(
-    selectedDate,
-    () => {
-      dropOffInLocker.value = isWeekend.value
-      selectedTime.value = ''
-      submitError.value = null
-    },
-    { immediate: true }
-  )
+  // Reakcja na zmianę daty w kalendarzu (bez immediate, żeby nie czyścić SSR/startu)
+  watch(selectedDate, () => {
+    pendingSlot.value = ''
+    dropOffInLocker.value = isWeekend.value
+    selectedTime.value = ''
+    submitError.value = null
+  })
 
-  // Na pierwszym wejściu Nuxt przekazuje godziny razem z HTML.
-  // W trybie lokalnym można zostawić odczyt przeglądarce z symulowanym API.
   if (import.meta.server) {
-    const clientOnly = import.meta.dev && useRequestHeader('x-booking-client-only') === '1'
+    const clientOnly =
+      import.meta.dev && useRequestHeader('x-booking-client-only') === '1'
     if (!clientOnly) {
       onServerPrefetch(async () => {
         const date = tomorrow()
         selectedDate.value = date
         dropOffInLocker.value = isWeekend.value
         try {
-          const slots = await fetchSlots(effectiveBookingDate.value, 800)
+          const slots = await fetchSlots(effectiveBookingDate.value, 2000)
           initial.value = { date, slots }
           minDate.value = date
           applySlots(slots)
         } catch {
-          // Wolne lub niedostępne API nie powinno zatrzymać renderowania strony.
-          selectedDate.value = ''
-          dropOffInLocker.value = false
+          // Nie blokuj SSR — klient pobierze sloty po zamontowaniu
         }
       })
     }
@@ -199,18 +210,23 @@ export function useBookingForm() {
   onMounted(() => {
     const date = tomorrow()
     minDate.value = date
-    selectedDate.value = date
+    if (selectedDate.value !== date) {
+      selectedDate.value = date
+    } else {
+      retryAvailability()
+    }
     initial.value = null
   })
 
   // Pobieranie dostępności dla docelowego dnia przyjęcia (effectiveBookingDate)
   watch(
-    [effectiveBookingDate, selectedDate, retryCount],
+    [effectiveBookingDate, retryCount],
     async ([targetDate], _, onCleanup) => {
       if (import.meta.server) return
       const request = new AbortController()
       onCleanup(() => request.abort())
-      selectedTime.value = ''
+
+      if (!pendingSlot.value) selectedTime.value = ''
       availabilityError.value = false
       isDayFull.value = false
       remainingDaily.value = 0
@@ -219,10 +235,19 @@ export function useBookingForm() {
       if (!targetDate) return
 
       try {
-        const data = await fetchSlots(targetDate, 10000, request.signal)
-        if (!request.signal.aborted) applySlots(data)
+        const data = await fetchSlots(targetDate, 5000, request.signal)
+        if (request.signal.aborted) return
+
+        applySlots(data)
+        if (pendingSlot.value) {
+          const slot = pendingSlot.value
+          pendingSlot.value = ''
+          selectedTime.value =
+            !data.isDayFull && !data.fullSlots.includes(slot) ? slot : ''
+        }
       } catch {
         if (!request.signal.aborted) {
+          pendingSlot.value = ''
           availabilityError.value = true
           loadingSlots.value = false
         }
@@ -289,14 +314,18 @@ export function useBookingForm() {
     Object.values(errors.value).filter((msg) => msg !== '')
   )
 
-  const isFormValid = computed(() =>
-    !loadingSlots.value && !availabilityError.value &&
-    !fullSlots.value.includes(selectedTime.value) &&
-    validationMessages.value.length === 0
+  const isFormValid = computed(
+    () =>
+      !loadingSlots.value &&
+      !availabilityError.value &&
+      !fullSlots.value.includes(selectedTime.value) &&
+      validationMessages.value.length === 0
   )
 
   function shouldShowError(field: keyof typeof touched): boolean {
-    return Boolean((touched[field] || showAllErrors.value) && errors.value[field])
+    return Boolean(
+      (touched[field] || showAllErrors.value) && errors.value[field]
+    )
   }
 
   function toggleCategory(id: number) {
@@ -310,24 +339,45 @@ export function useBookingForm() {
   }
 
   function selectSlot(slot: string) {
-    if (dropOffInLocker.value || loadingSlots.value || availabilityError.value ||
-        isDayFull.value || fullSlots.value.includes(slot)) return
+    if (
+      loadingSlots.value ||
+      availabilityError.value ||
+      isDayFull.value ||
+      fullSlots.value.includes(slot) ||
+      isWeekend.value
+    )
+      return
+
     submitError.value = null
     touched.time = true
+
+    if (!dropOffInLocker.value && selectedTime.value === slot) {
+      selectedTime.value = ''
+      return
+    }
+
+    if (dropOffInLocker.value) {
+      pendingSlot.value = slot
+      dropOffInLocker.value = false
+      return
+    }
+
     selectedTime.value = slot
-    dropOffInLocker.value = false
   }
 
   function toggleLocker() {
     touched.time = true
+    submitError.value = null
+    pendingSlot.value = ''
+
     if (isWeekend.value) {
       dropOffInLocker.value = true
       selectedTime.value = firstFreeSlot.value
       return
     }
+
     dropOffInLocker.value = !dropOffInLocker.value
     selectedTime.value = ''
-    submitError.value = null
   }
 
   const selectedCategoriesList = computed(() =>

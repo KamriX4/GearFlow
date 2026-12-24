@@ -199,7 +199,7 @@ const isMobileMenuOpen = ref(false)
 
     <!-- Stopka -->
     <footer
-      class="mt-16 border-t border-(--ui-border) bg-(--ui-bg-muted) py-10"
+      class="border-t border-(--ui-border) bg-(--ui-bg-muted) py-10"
     >
       <div
         class="mx-auto grid max-w-7xl grid-cols-1 items-center gap-6 px-4 text-sm text-(--ui-text-muted) sm:px-6 md:grid-cols-3 lg:px-8"
