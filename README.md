@@ -1,5 +1,11 @@
 # GearFlow – System CRM i zarządzania warsztatem samochodowym
 
+## Testy rezerwacji
+
+[Instrukcja, scenariusze i raporty](tests/README.md) · [GitHub Actions](https://github.com/KamriX4/GearFlow/actions/workflows/bookings.yml)
+
+Playwright sprawdza formularz w Chromium z symulowanym API. xUnit sprawdza kontroler na SQLite w pamięci. Oba zestawy działają bez warsztatowej bazy SQL Server.
+
 Kompleksowa aplikacja webowa wspomagająca obsługę zleceń serwisowych, ewidencję pojazdów i klientów, rezerwacje wizyt, kosztorysowanie napraw oraz komunikację z klientem.
 
 ## Stack technologiczny
