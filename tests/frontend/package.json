@@ -1,0 +1,13 @@
+{
+  "name": "gearflow-browser-tests",
+  "private": true,
+  "scripts": {
+    "test": "playwright test",
+    "ui": "playwright test --ui",
+    "record": "playwright test --config record.config.ts --debug",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

@@ -45,3 +45,6 @@ Thumbs.db
 .fleet/
 .idea/
 .history/
+tests/frontend/playwright-report/
+tests/frontend/test-results/
+tests/frontend/blob-report/
