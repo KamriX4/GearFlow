@@ -4,19 +4,19 @@
 
 ## Uruchomienie z katalogu głównego
 
-Potrzebne są Node.js 24, pnpm 12.18.0, npm oraz .NET SDK 10. W PowerShell można używać npm.cmd i npx.cmd, jeśli system blokuje skrypty ps1.
+Potrzebne są Node.js 24, pnpm 12.18.0 oraz .NET SDK 10. W PowerShell można używać pnpm.cmd, jeśli system blokuje skrypty ps1.
 
 ```powershell
 cd workshop-frontend
-npx --yes pnpm@12.18.0 install --frozen-lockfile
+pnpm install --frozen-lockfile
 cd ../tests/frontend
-npm ci
-npx playwright install chromium
-npm test
-npm run report
+pnpm install --frozen-lockfile
+pnpm exec playwright install chromium
+pnpm test
+pnpm run report
 ```
 
-Playwright korzysta z Nuxt na localhost:3000 lub uruchamia go sam. Port powinien być wolny albo zajęty przez ten projekt. Backend, klucz JWT i SQL Server nie są wymagane. W Linuxie zainstaluj Chromium poleceniem `npx playwright install --with-deps chromium`.
+Playwright korzysta z Nuxt na localhost:3000 lub uruchamia go sam. Port powinien być wolny albo zajęty przez ten projekt. Backend, klucz JWT i SQL Server nie są wymagane. W Linuxie zainstaluj Chromium poleceniem `pnpm exec playwright install --with-deps chromium`.
 
 ## Testowanie ręczne i nagrywanie
 
@@ -24,10 +24,10 @@ W katalogu `tests/frontend` uruchom jedno z poleceń.
 
 | Polecenie | Zastosowanie |
 | --- | --- |
-| `npm run ui` | Uruchamianie wybranych scenariuszy i analiza kolejnych kroków |
-| `npm test -- --headed` | Obserwacja całego przebiegu w Chromium |
-| `npm run record` | Otwiera formularz z symulowanym API i zatrzymuje test w Inspectorze |
-| `npm run report` | Ostatni lokalny raport HTML |
+| `pnpm run ui` | Uruchamianie wybranych scenariuszy i analiza kolejnych kroków |
+| `pnpm test --headed` | Obserwacja całego przebiegu w Chromium |
+| `pnpm run record` | Otwiera formularz z symulowanym API i zatrzymuje test w Inspectorze |
+| `pnpm run report` | Ostatni lokalny raport HTML |
 
 W Inspectorze włącz **Record**, wykonaj kroki w otwartym oknie i dodaj sprawdzenia widoczności lub wartości. Po potwierdzeniu wizyty odśwież formularz. Zarezerwuj 08:00 drugi raz i po ponownym odświeżeniu sprawdź, czy przycisk jest nieaktywny. Zakończ przez **Resume**. Nowa sesja zaczyna z pustym kalendarzem.
 
@@ -56,7 +56,7 @@ test('Piątek ma pięć wolnych miejsc', async ({ page }) => {
 | C# | Anulowanie rezerwacji | Zwolnienie godziny |
 | C# | Bezpośrednie przyjęcie w sobotę lub niedzielę | Odrzucenie bez zapisu pojazdu ani wizyty |
 
-[Fixture Playwright](frontend/booking.ts) ustawia zegar na czwartek 3 stycznia 2030. Pierwszą datą jest piątek 4 stycznia. Kalendarz istnieje w pamięci tylko w obrębie testu. Przechwytujemy kategorie, dostępność i zapis. Pozostałe żądania poza odczytami lokalnego frontendu są blokowane.
+[Fixture Playwright](frontend/booking.ts) ustawia zegar na czwartek 3 stycznia 2030. Pierwszą datą jest piątek 4 stycznia. W lokalnym Nuxt nagłówek `x-booking-client-only` pomija serwerowy odczyt godzin. Playwright przechwytuje zapytanie po stronie klienta. Kalendarz istnieje w pamięci tylko w obrębie testu. Przechwytujemy kategorie, dostępność i zapis. Pozostałe żądania poza odczytami lokalnego frontendu są blokowane.
 
 ## Backend i pokrycie
 

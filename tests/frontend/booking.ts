@@ -27,6 +27,9 @@ class Calendar {
       const url = new URL(request.url())
       const path = url.pathname
       const method = request.method()
+      // Only the browser can intercept API calls. Keep the Nuxt server out of the mock calendar.
+      if (method === 'GET' && request.isNavigationRequest() && url.origin === 'http://localhost:3000' && path === '/rezerwacja')
+        return route.continue({ headers: { ...request.headers(), 'x-booking-client-only': '1' } })
       if (method === 'GET' && path === '/api/ServiceCategories')
         return route.fulfill({ json: [{ id: 1, slug: 'serwis-olejowy', name: 'Serwis olejowy', isActive: true }] })
       if (method === 'GET' && path === '/api/Bookings/availability') {

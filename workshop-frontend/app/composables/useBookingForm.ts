@@ -1,3 +1,16 @@
+interface Availability {
+  isDayFull: boolean
+  remainingDaily: number
+  fullSlots: string[]
+}
+
+function tomorrow() {
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Warsaw' }).format()
+  const date = new Date(today + 'T12:00:00Z')
+  date.setUTCDate(date.getUTCDate() + 1)
+  return date.toISOString().slice(0, 10)
+}
+
 export function useBookingForm() {
   const route = useRoute()
   const config = useRuntimeConfig()
@@ -29,14 +42,11 @@ export function useBookingForm() {
   const vin = ref('')
 
   // Termin
-  const minDate = ref('')
-  const selectedDate = ref('')
-  onMounted(() => {
-    const d = new Date()
-    d.setDate(d.getDate() + 1)
-    minDate.value = localDate(d)
-    selectedDate.value = minDate.value
-  })
+  const initial = useState<{ date: string; slots: Availability } | null>(
+    'booking-initial', () => null
+  )
+  const minDate = ref(initial.value?.date ?? '')
+  const selectedDate = ref(minDate.value)
   const selectedTime = ref('')
   const dropOffInLocker = ref(false)
 
@@ -113,6 +123,24 @@ export function useBookingForm() {
     () => !isDayFull.value && firstFreeSlot.value !== ''
   )
 
+  function fetchSlots(date: string, timeout: number, signal?: AbortSignal) {
+    return $fetch<Availability>('/Bookings/availability', {
+      baseURL: config.public.apiBase,
+      query: { date },
+      signal,
+      retry: 0,
+      timeout
+    })
+  }
+
+  function applySlots(slots: Availability) {
+    isDayFull.value = slots.isDayFull
+    remainingDaily.value = slots.remainingDaily
+    fullSlots.value = slots.fullSlots
+    loadingSlots.value = false
+    if (dropOffInLocker.value) selectedTime.value = firstFreeSlot.value
+  }
+
   // Automatyczne zaznaczenie kategorii z ?kategoria=slug
   watch(
     allServiceCategories,
@@ -143,6 +171,38 @@ export function useBookingForm() {
     { immediate: true }
   )
 
+  // Na pierwszym wejściu Nuxt przekazuje godziny razem z HTML.
+  // W trybie lokalnym można zostawić odczyt przeglądarce z symulowanym API.
+  if (import.meta.server) {
+    const clientOnly = import.meta.dev && useRequestHeader('x-booking-client-only') === '1'
+    if (!clientOnly) {
+      onServerPrefetch(async () => {
+        const date = tomorrow()
+        selectedDate.value = date
+        dropOffInLocker.value = isWeekend.value
+        try {
+          const slots = await fetchSlots(effectiveBookingDate.value, 800)
+          initial.value = { date, slots }
+          minDate.value = date
+          applySlots(slots)
+        } catch {
+          // Wolne lub niedostępne API nie powinno zatrzymać renderowania strony.
+          selectedDate.value = ''
+          dropOffInLocker.value = false
+        }
+      })
+    }
+  } else if (initial.value) {
+    applySlots(initial.value.slots)
+  }
+
+  onMounted(() => {
+    const date = tomorrow()
+    minDate.value = date
+    selectedDate.value = date
+    initial.value = null
+  })
+
   // Pobieranie dostępności dla docelowego dnia przyjęcia (effectiveBookingDate)
   watch(
     [effectiveBookingDate, selectedDate, retryCount],
@@ -159,27 +219,12 @@ export function useBookingForm() {
       if (!targetDate) return
 
       try {
-        const data = await $fetch<{
-          isDayFull: boolean
-          remainingDaily: number
-          fullSlots: string[]
-        }>('/Bookings/availability', {
-          baseURL: config.public.apiBase,
-          query: { date: targetDate },
-          signal: request.signal,
-          retry: 0,
-          timeout: 10000
-        })
-        if (request.signal.aborted) return
-        isDayFull.value = data.isDayFull
-        remainingDaily.value = data.remainingDaily
-        fullSlots.value = data.fullSlots
+        const data = await fetchSlots(targetDate, 10000, request.signal)
+        if (!request.signal.aborted) applySlots(data)
       } catch {
-        if (!request.signal.aborted) availabilityError.value = true
-      } finally {
         if (!request.signal.aborted) {
+          availabilityError.value = true
           loadingSlots.value = false
-          if (dropOffInLocker.value) selectedTime.value = firstFreeSlot.value
         }
       }
     }

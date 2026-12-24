@@ -49,10 +49,12 @@ const {
   firstFreeSlot,
   submitBooking
 } = useBookingForm()
+
+const categoriesReady = ref(false)
+onMounted(() => { categoriesReady.value = true })
 </script>
 
 <template>
-  <!-- Usunięto min-h-screen oraz dolny odstęp odcinający tło od stopki -->
   <div class="bg-(--ui-bg-muted) pt-6 pb-8 sm:pt-8 sm:pb-12">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <!-- Nagłówek -->
@@ -148,7 +150,7 @@ const {
             </template>
 
             <div
-              v-if="categoriesPending"
+              v-if="categoriesPending || !categoriesReady"
               class="grid grid-cols-2 gap-2.5 sm:grid-cols-3"
             >
               <USkeleton v-for="i in 9" :key="i" class="h-12 rounded-lg" />
