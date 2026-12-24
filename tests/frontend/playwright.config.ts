@@ -16,9 +16,9 @@ export default defineConfig({
     screenshot: 'only-on-failure'
   },
   webServer: {
-    command: 'node node_modules/nuxt/bin/nuxt.mjs dev',
+    command: 'pnpm run dev',
     cwd: '../../workshop-frontend',
-    url: baseURL + '/rezerwacja',
+    url: baseURL,
     reuseExistingServer: !process.env.CI,
     env: { NUXT_PUBLIC_API_BASE: 'http://localhost:5073/api', NUXT_TELEMETRY_DISABLED: '1' },
     timeout: 180000

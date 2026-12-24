@@ -206,7 +206,7 @@ const services = [
         >
           <!-- Godziny otwarcia nad hasłem -->
           <div
-            class="mb-3 inline-flex items-center gap-2 px-3.5 py-1 text-md font-bold tracking-wider text-white uppercase"
+            class="mb-3 inline-flex items-center gap-2 px-3.5 py-1 text-base font-bold tracking-wider text-white uppercase"
           >
             <UIcon name="i-lucide-clock" class="text-primary h-3.5 w-3.5" />
             <span>OTWARTE: PON–PT 8:00 – 16:00</span>

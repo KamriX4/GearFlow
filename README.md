@@ -10,12 +10,12 @@ Kompleksowa aplikacja webowa wspomagająca obsługę zleceń serwisowych, ewiden
 
 ## Stack technologiczny
 * **Backend:** ASP.NET Core Web API (.NET 10), Entity Framework Core (Code-First + Migracje), SQL Server, uwierzytelnianie JWT Bearer, hashowanie haseł BCrypt, Swagger / OpenAPI
-* **Frontend:** Nuxt 3, Vue 3, TypeScript, Nuxt UI
+* **Frontend:** Nuxt 4, Vue 3, TypeScript, Nuxt UI
 
 ## Wymagania wstępne
 Przed uruchomieniem projektu upewnij się, że masz zainstalowane:
 * [.NET 10 SDK](https://dotnet.microsoft.com/download)
-* [Node.js](https://nodejs.org/) (wersja 20 lub nowsza)
+* [Node.js](https://nodejs.org/) 24 i [pnpm](https://pnpm.io/) 12.18.0
 * SQL Server (np. SQL Server Express, Developer lub LocalDB)
 * Narzędzie `dotnet-ef` (jeśli nie jest zainstalowane: `dotnet tool install --global dotnet-ef`)
 
@@ -64,7 +64,7 @@ Przed uruchomieniem projektu upewnij się, że masz zainstalowane:
 
 ---
 
-### 2. Konfiguracja i uruchomienie Frontendu (Nuxt 3)
+### 2. Konfiguracja i uruchomienie Frontendu (Nuxt 4)
 
 1. Otwórz nowe okno terminala i przejdź do katalogu aplikacji klienckiej:
    ```bash
@@ -73,17 +73,17 @@ Przed uruchomieniem projektu upewnij się, że masz zainstalowane:
 
 2. Zainstaluj zależności projektu:
    ```bash
-   npm install
+   pnpm install --frozen-lockfile
    ```
 
 3. Utwórz lokalny plik `.env` na podstawie szablonu `.env.example` i wskaż adres uruchomionego backendu:
    ```env
    NUXT_PUBLIC_SITE_URL=http://localhost:3000
-   NUXT_PUBLIC_API_BASE=https://localhost:7107/api
+   NUXT_PUBLIC_API_BASE=http://localhost:5073/api
    ```
 
 4. Uruchom serwer deweloperski:
    ```bash
-   npm run dev
+   pnpm run dev
    ```
    Aplikacja będzie dostępna w przeglądarce pod adresem: `http://localhost:3000`.

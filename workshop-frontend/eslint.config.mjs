@@ -19,6 +19,5 @@ export default withNuxt(betterTailwindcss.configs['correctness-error'], {
       'error',
       { ignore: ['^stars$', '^star-layer$', '^star$'] }
     ]
-  },
-  eslintConfigPrettier
-})
+  }
+}, eslintConfigPrettier)

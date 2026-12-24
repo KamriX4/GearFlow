@@ -3,6 +3,7 @@ export default defineNuxtConfig({
   modules: [
     '@nuxt/eslint',
     '@nuxt/image',
+    '@nuxt/content',
     '@nuxt/ui',
     '@vueuse/nuxt',
     'nuxt-og-image'
@@ -13,6 +14,8 @@ export default defineNuxtConfig({
   },
 
   css: ['~/assets/css/main.css'],
+
+  content: { experimental: { sqliteConnector: 'native' } },
   ui: {
     theme: {
       colors: [
@@ -62,5 +65,5 @@ export default defineNuxtConfig({
   prerender: {
     routes: ['/'],
     crawlLinks: true
-  }
+  },
 })

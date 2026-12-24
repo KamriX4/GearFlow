@@ -28,19 +28,21 @@ jobs:
         working-directory: tests/frontend
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: tests/frontend/package-lock.json
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: workshop-frontend/package.json
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            workshop-frontend/pnpm-lock.yaml
+            tests/frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: workshop-frontend
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm test
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test
       - uses: actions/upload-artifact@v4
         if: always()
         with:
