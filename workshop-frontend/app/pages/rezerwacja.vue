@@ -1,9 +1,14 @@
 <script setup lang="ts">
+definePageMeta({ key: (route) => String(route.query.pojazd ?? 'new') })
 useSeoMeta({
   title: 'Umów wizytę w serwisie | GearFlow'
 })
 
 const {
+  profile,
+  profilePending,
+  profileError,
+  savedVehicle,
   allServiceCategories,
   categoriesPending,
   fuelOptions,
@@ -50,6 +55,26 @@ const {
   submitBooking
 } = useBookingForm()
 
+const link = computed(() =>
+  createdBooking.value
+    ? new URL(
+        statusPath(createdBooking.value.trackingToken),
+        window.location.origin
+      ).href
+    : ''
+)
+const copied = ref(false)
+const copyFailed = ref(false)
+async function copyLink() {
+  try {
+    await navigator.clipboard.writeText(link.value)
+    copied.value = true
+    copyFailed.value = false
+  } catch {
+    copyFailed.value = true
+  }
+}
+
 const categoriesReady = ref(false)
 onMounted(() => {
   categoriesReady.value = true
@@ -60,7 +85,7 @@ onMounted(() => {
   <div class="bg-(--ui-bg-muted) pt-6 pb-8 sm:pt-8 sm:pb-12">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <!-- Nagłówek -->
-      <div class="mb-8">
+      <div v-if="!createdBooking" class="mb-8">
         <UButton
           to="/"
           variant="ghost"
@@ -86,17 +111,13 @@ onMounted(() => {
         class="mx-auto max-w-xl p-4 text-center sm:p-6"
       >
         <div
-          class="text-primary mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full"
+          class="text-primary bg-primary/10 mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full"
         >
-          <UIcon name="i-lucide-check-circle-2" class="h-8 w-8" />
+          <UIcon name="i-lucide-check" class="h-8 w-8" />
         </div>
-        <h2 class="text-2xl font-extrabold">Zgłoszenie przyjęte!</h2>
+        <h1 class="text-2xl font-extrabold">Zgłoszenie przyjęte!</h1>
         <p class="mt-2 text-sm text-(--ui-text-muted)">
-          Numer Twojej rezerwacji to
-          <span class="font-bold text-(--ui-text)">
-            #{{ createdBooking.id }}
-          </span>
-          . Potwierdzimy termin telefonicznie lub mailowo.
+          Czekamy na decyzję warsztatu. Termin wymaga jeszcze potwierdzenia.
         </p>
 
         <div
@@ -104,12 +125,14 @@ onMounted(() => {
         >
           <div class="flex justify-between py-1">
             <span class="text-(--ui-text-muted)">Pojazd:</span>
-            <span class="font-semibold">{{ brand }} {{ model }}</span>
+            <span class="ml-3 text-right font-semibold wrap-anywhere">
+              {{ brand }} {{ model }}
+            </span>
           </div>
           <div class="flex justify-between py-1">
             <span class="text-(--ui-text-muted)">Termin:</span>
             <span class="font-semibold">
-              {{ effectiveBookingDate }}, godz. {{ selectedTime }}
+              {{ visitTime(createdBooking.preferredDate) }}
             </span>
           </div>
           <div class="flex justify-between py-1">
@@ -118,15 +141,45 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
+        <div class="mt-6 space-y-3">
           <UButton
-            to="/"
-            color="primary"
-            class="font-semibold text-(--ui-text-inverted)"
+            block
+            size="lg"
+            :to="statusPath(createdBooking.trackingToken)"
+            icon="i-lucide-calendar-clock"
           >
+            Sprawdź status rezerwacji
+          </UButton>
+          <p class="text-muted text-sm">
+            Zachowaj prywatny link. Każdy, kto go ma, może sprawdzić termin i
+            decyzję warsztatu.
+          </p>
+          <div class="flex items-center gap-2">
+            <UInput
+              :model-value="link"
+              readonly
+              aria-label="Prywatny link do rezerwacji"
+              class="min-w-0 flex-1"
+              @focus="($event.target as HTMLInputElement).select()"
+            />
+            <UButton
+              color="neutral"
+              variant="outline"
+              :icon="copied ? 'i-lucide-check' : 'i-lucide-copy'"
+              @click="copyLink"
+            >
+              {{ copied ? 'Skopiowano' : 'Kopiuj link' }}
+            </UButton>
+          </div>
+          <p v-if="copyFailed" role="alert" class="text-sm">
+            Zaznacz i skopiuj link z pola powyżej.
+          </p>
+        </div>
+        <div class="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
+          <UButton to="/" color="neutral" variant="ghost">
             Wróć na stronę główną
           </UButton>
-          <UButton to="/logowanie" color="neutral" variant="outline">
+          <UButton v-if="profile" to="/konto" color="neutral" variant="outline">
             Przejdź do Strefy Klienta
           </UButton>
         </div>
@@ -221,7 +274,23 @@ onMounted(() => {
               </div>
             </template>
 
-            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div
+              v-if="profile?.vehicles.length"
+              class="mb-4 flex flex-wrap items-center justify-between gap-2 text-sm"
+            >
+              <span>{{
+                savedVehicle
+                  ? 'Pojazd z Twojego konta'
+                  : 'Nowy pojazd zapiszemy na Twoim koncie.'
+              }}</span>
+              <UButton to="/konto" size="sm" variant="outline" color="neutral"
+                >Wybierz z konta</UButton
+              >
+            </div>
+            <fieldset
+              :disabled="!!savedVehicle || profilePending"
+              class="grid grid-cols-1 gap-4 sm:grid-cols-2"
+            >
               <div>
                 <label class="mb-1.5 block text-xs font-semibold">
                   Marka <span class="text-primary">*</span>
@@ -297,6 +366,7 @@ onMounted(() => {
                 </label>
                 <USelect
                   v-model="fuelType"
+                  :disabled="!!savedVehicle"
                   :items="fuelOptions"
                   placeholder="Wybierz paliwo"
                   class="w-full"
@@ -309,6 +379,7 @@ onMounted(() => {
                 </label>
                 <USelect
                   v-model="transmissionType"
+                  :disabled="!!savedVehicle"
                   :items="transmissionOptions"
                   placeholder="Wybierz skrzynię"
                   class="w-full"
@@ -334,7 +405,7 @@ onMounted(() => {
                   {{ errors.vin }}
                 </p>
               </div>
-            </div>
+            </fieldset>
           </UCard>
 
           <!-- KROK 3: TERMIN WIZYTY -->
@@ -399,8 +470,8 @@ onMounted(() => {
                   W weekendy warsztat jest zamknięty — auto możesz zostawić na
                   placu, a kluczyki wrzucić do skrytki przy biurze (przyjęcie w
                   poniedziałek
-                  <strong>{{ effectiveBookingDate }}</strong
-                  >, w pierwszym wolnym terminie).
+                  <strong>{{ effectiveBookingDate }}</strong>, w pierwszym
+                  wolnym terminie).
                 </p>
                 <p v-else class="mt-1.5 text-[11px] text-(--ui-text-muted)">
                   Przyjęcie auta i krótkie omówienie usterki z doradcą trwa ok.
@@ -505,6 +576,7 @@ onMounted(() => {
                 </label>
                 <UInput
                   v-model="guestName"
+                  :readonly="!!profile || profilePending"
                   placeholder="Jan Kowalski"
                   :color="shouldShowError('guestName') ? 'error' : undefined"
                   class="w-full"
@@ -544,6 +616,7 @@ onMounted(() => {
                 </label>
                 <UInput
                   v-model="guestEmail"
+                  :readonly="!!profile || profilePending"
                   type="email"
                   placeholder="jan@example.pl"
                   :color="shouldShowError('guestEmail') ? 'error' : undefined"
@@ -659,14 +732,28 @@ onMounted(() => {
                   :description="submitError"
                 />
 
-                <!-- Przycisk jest klikalny, a przy brakach podświetla wszystkie błędne pola -->
+                <UAlert
+                  v-if="profileError"
+                  color="warning"
+                  :title="profileError"
+                >
+                  <template #actions>
+                    <UButton to="/konto">Przejdź do Strefy Klienta</UButton>
+                  </template>
+                </UAlert>
                 <UButton
                   block
                   size="lg"
                   color="primary"
                   icon="i-lucide-calendar-check"
                   :loading="isSubmitting"
-                  :disabled="loadingSlots || availabilityError || isDayFull"
+                  :disabled="
+                    loadingSlots ||
+                    availabilityError ||
+                    isDayFull ||
+                    profilePending ||
+                    !!profileError
+                  "
                   class="cursor-pointer font-semibold text-(--ui-text-inverted)"
                   @click="submitBooking"
                 >

@@ -4,6 +4,7 @@ using GearFlow.Api.Models;
 
 [Route("api/[controller]")]
 [ApiController]
+[Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
 public class UsersController : ControllerBase
 {
     private readonly GearFlowDbContext _context;

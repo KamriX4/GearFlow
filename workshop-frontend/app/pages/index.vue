@@ -231,7 +231,7 @@ const services = [
             </UButton>
 
             <UButton
-              to="/logowanie"
+              to="/konto"
               size="lg"
               color="neutral"
               variant="outline"

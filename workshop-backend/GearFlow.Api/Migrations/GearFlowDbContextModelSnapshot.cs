@@ -74,6 +74,13 @@ namespace GearFlow.Api.Migrations
                     b.Property<DateTime>("PreferredDate")
                         .HasColumnType("datetime2");
 
+                    b.Property<Guid>("PublicTrackingToken")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("RejectionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(25)
@@ -87,6 +94,9 @@ namespace GearFlow.Api.Migrations
                         .HasName("PK__Bookings__3214EC074DA4E2ED");
 
                     b.HasIndex("ClientId");
+
+                    b.HasIndex("PublicTrackingToken")
+                        .IsUnique();
 
                     b.HasIndex("VehicleId");
 

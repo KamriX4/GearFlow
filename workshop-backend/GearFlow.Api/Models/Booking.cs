@@ -24,6 +24,11 @@ public partial class Booking
 
     public string Status { get; set; } = null!;
 
+    [JsonIgnore]
+    public Guid PublicTrackingToken { get; set; } = Guid.NewGuid();
+
+    public string? RejectionReason { get; set; }
+
     public DateTime CreatedAt { get; set; }
 
     [JsonIgnore]

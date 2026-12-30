@@ -41,6 +41,9 @@ public partial class GearFlowDbContext : DbContext
         {
             entity.HasKey(e => e.Id).HasName("PK__Bookings__3214EC074DA4E2ED");
 
+            entity.HasIndex(e => e.PublicTrackingToken).IsUnique();
+            entity.Property(e => e.RejectionReason).HasMaxLength(500);
+
             entity.Property(e => e.ContactPhone)
                 .HasMaxLength(20)
                 .IsUnicode(false);

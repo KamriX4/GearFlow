@@ -58,9 +58,10 @@ Przed uruchomieniem projektu upewnij się, że masz zainstalowane:
 
 4. Uruchom serwer API:
    ```bash
-   dotnet run --launch-profile https
+   cd C:\GearFlow\workshop-backend\GearFlow.Api
+   dotnet watch run --launch-profile http
    ```
-   Po uruchomieniu dokumentacja API (Swagger UI) będzie dostępna pod adresem: `https://localhost:7107/swagger`.
+   Po uruchomieniu dokumentacja API (Swagger UI) będzie dostępna pod adresem: `http://localhost:5073/swagger`.
 
 ---
 
@@ -84,6 +85,7 @@ Przed uruchomieniem projektu upewnij się, że masz zainstalowane:
 
 4. Uruchom serwer deweloperski:
    ```bash
+   cd C:\GearFlow\workshop-frontend
    pnpm run dev
    ```
    Aplikacja będzie dostępna w przeglądarce pod adresem: `http://localhost:3000`.

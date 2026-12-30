@@ -1,3 +1,5 @@
+import { fuelOptions, transmissionOptions } from '~/constants/vehicle'
+
 interface Availability {
   isDayFull: boolean
   remainingDaily: number
@@ -16,18 +18,11 @@ function tomorrow() {
 export function useBookingForm() {
   const route = useRoute()
   const config = useRuntimeConfig()
+  const api = useClientApi()
   const { allServiceCategories, pending: categoriesPending } =
     useServiceCategories()
 
   // --- OPCJE STAŁE ---
-  const fuelOptions = [
-    'Benzyna',
-    'Diesel',
-    'Benzyna + LPG',
-    'Hybryda',
-    'Elektryczny'
-  ]
-  const transmissionOptions = ['Manualna', 'Automatyczna']
   const availableSlots = ['08:00', '09:30', '11:00', '12:30', '14:30']
 
   // --- STAN FORMULARZA ---
@@ -96,7 +91,50 @@ export function useBookingForm() {
   const showAllErrors = ref(false)
   const isSubmitting = ref(false)
   const submitError = ref<string | null>(null)
-  const createdBooking = ref<{ id: number; preferredDate: string } | null>(null)
+  const createdBooking = ref<{
+    trackingToken: string
+    preferredDate: string
+  } | null>(null)
+  const profile = ref<ClientProfile>()
+  const profilePending = ref(true)
+  const profileError = ref('')
+  const savedVehicle = computed(() =>
+    profile.value?.vehicles.find(
+      (vehicle) => String(vehicle.id) === route.query.pojazd
+    )
+  )
+
+  onMounted(async () => {
+    try {
+      const client = await api<ClientProfile>('/Client')
+      profile.value = client
+      guestName.value = [client.firstName, client.lastName].join(' ')
+      guestEmail.value = client.email
+      contactPhone.value ||= client.phone
+      const vehicle = savedVehicle.value
+      if (vehicle) {
+        brand.value = vehicle.brand
+        model.value = vehicle.model
+        year.value = vehicle.year ?? undefined
+        fuelType.value = vehicle.fuelType ?? undefined
+        transmissionType.value = vehicle.transmissionType ?? undefined
+        licensePlate.value =
+          vehicle.licensePlate === 'BRAK' ? '' : vehicle.licensePlate
+        vin.value = vehicle.vin ?? ''
+      } else if (route.query.pojazd) {
+        profileError.value = 'Ten pojazd nie jest dostępny na Twoim koncie.'
+      }
+    } catch (error) {
+      if (route.query.pojazd) {
+        profileError.value =
+          'Nie udało się wczytać pojazdu. Sprawdź, czy jesteś zalogowany.'
+      } else if ((error as { status?: number }).status !== 401) {
+        profileError.value = 'Nie udało się sprawdzić konta. Odśwież stronę.'
+      }
+    } finally {
+      profilePending.value = false
+    }
+  })
 
   // --- LOGIKA WEEKENDU, SKRYTKI I DATY DOCELOWEJ ---
   const isWeekend = computed(() => {
@@ -316,6 +354,8 @@ export function useBookingForm() {
 
   const isFormValid = computed(
     () =>
+      !profilePending.value &&
+      !profileError.value &&
       !loadingSlots.value &&
       !availabilityError.value &&
       !fullSlots.value.includes(selectedTime.value) &&
@@ -403,13 +443,12 @@ export function useBookingForm() {
         finalDescription = `${lockerNote}\n${finalDescription}`
       }
 
-      const res = await $fetch<{ id: number; preferredDate: string }>(
+      const res = await api<{ trackingToken: string; preferredDate: string }>(
         '/Bookings',
         {
           method: 'POST',
-          baseURL: config.public.apiBase,
           body: {
-            vehicleId: null,
+            vehicleId: savedVehicle.value?.id ?? null,
             brand: brand.value.trim(),
             model: model.value.trim(),
             year: year.value ? Number(year.value) : null,
@@ -420,17 +459,22 @@ export function useBookingForm() {
             preferredDate: preferredDateTime,
             faultDescription: finalDescription,
             contactPhone: contactPhone.value.trim(),
-            guestName: guestName.value.trim(),
-            guestEmail: guestEmail.value.trim() || null,
+            guestName: profile.value ? null : guestName.value.trim(),
+            guestEmail: profile.value ? null : guestEmail.value.trim() || null,
             categoryIds: selectedCategoryIds.value
           }
         }
       )
 
       createdBooking.value = res
+      window.scrollTo(0, 0)
     } catch (err: unknown) {
       const fetchErr = err as { status?: number; data?: { message?: string } }
       if (fetchErr.status === 409) retryAvailability()
+      if (fetchErr.status === 401) {
+        profileError.value = 'Sesja wygasła. Zaloguj się ponownie.'
+        return
+      }
       submitError.value =
         fetchErr?.data?.message ||
         'Nie udało się zapisać rezerwacji. Sprawdź dane i spróbuj ponownie.'
@@ -440,6 +484,10 @@ export function useBookingForm() {
   }
 
   return {
+    profile,
+    savedVehicle,
+    profilePending,
+    profileError,
     allServiceCategories,
     categoriesPending,
     fuelOptions,

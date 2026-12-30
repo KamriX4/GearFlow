@@ -22,39 +22,49 @@ Playwright korzysta z Nuxt na localhost:3000 lub uruchamia go sam. Port powinien
 
 W katalogu `tests/frontend` uruchom jedno z poleceń.
 
-| Polecenie | Zastosowanie |
-| --- | --- |
-| `pnpm run ui` | Uruchamianie wybranych scenariuszy i analiza kolejnych kroków |
-| `pnpm test --headed` | Obserwacja całego przebiegu w Chromium |
-| `pnpm run record` | Otwiera formularz z symulowanym API i zatrzymuje test w Inspectorze |
-| `pnpm run report` | Ostatni lokalny raport HTML |
+| Polecenie            | Zastosowanie                                                        |
+| -------------------- | ------------------------------------------------------------------- |
+| `pnpm run ui`        | Uruchamianie wybranych scenariuszy i analiza kolejnych kroków       |
+| `pnpm test --headed` | Obserwacja całego przebiegu w Chromium                              |
+| `pnpm run record`    | Otwiera formularz z symulowanym API i zatrzymuje test w Inspectorze |
+| `pnpm run report`    | Ostatni lokalny raport HTML                                         |
 
-W Inspectorze włącz **Record**, wykonaj kroki w otwartym oknie i dodaj sprawdzenia widoczności lub wartości. Po potwierdzeniu wizyty odśwież formularz. Zarezerwuj 08:00 drugi raz i po ponownym odświeżeniu sprawdź, czy przycisk jest nieaktywny. Zakończ przez **Resume**. Nowa sesja zaczyna z pustym kalendarzem.
+Formularz otworzy się automatycznie z dziewięcioma kategoriami i dopasuje się do rozmiaru okna Chromium. W Inspectorze włącz **Record**, wykonaj kroki w otwartym oknie i dodaj sprawdzenia widoczności lub wartości. Po potwierdzeniu wizyty odśwież formularz. Zarezerwuj 08:00 drugi raz i po ponownym odświeżeniu sprawdź, czy przycisk jest nieaktywny. Zakończ przez **Resume**. Nowa sesja zaczyna z pustym kalendarzem.
 
-Nagranie daje szkic. Wklej potrzebne kroki do nowego pliku `specs/*.spec.ts` i użyj poniższego importu. Zachowaj asercje dotyczące wyniku. Nie kopiuj importu z wygenerowanego szablonu Playwright, ponieważ pominiesz symulację API.
+### Testowanie kont i decyzji warsztatu
+
+1. W Chromium uruchomionym przez `pnpm run record` wybierz **Strefa Klienta → Załóż konto**. Użyj fikcyjnych danych, wpisz dwukrotnie hasło testowe i kliknij **Wyślij kod**. Sześć cyfr pojawi się w terminalu z `pnpm run record` w wierszu „Testowa skrzynka GearFlow”. Wpisz je w formularzu i wybierz **Potwierdź i utwórz konto**. Playwright nie wysyła wiadomości przez SMTP. Prawdziwy backend wymaga [konfiguracji poczty](../workshop-backend/Registration.md).
+2. Na stronie konta w sekcji **Moje pojazdy** kliknij **Dodaj pojazd**. Po wpisaniu danych wybierz **Zapisz pojazd**. Ten sam formularz działa poza Playwrightem. Możesz też zapisać nowe auto automatycznie przy rezerwacji.
+3. Kliknij kartę auta, wybierz usługi i termin, a następnie wyślij zgłoszenie. Każda wizyta ma osobny link. Otwórz go w tym samym testowym Chromium albo kliknij rezerwację w panelu.
+4. Na stronie statusu kliknij **Symulacja → Potwierdź wizytę** lub wpisz powód i kliknij **Odrzuć**. Odrzucenie zwalnia miejsce. Wróć do panelu, by sprawdzić historię. Potwierdzenie wizyty nie zakłada zlecenia serwisowego.
+5. Wyloguj się i załóż drugie konto lub zaloguj się ponownie. Konta mają osobne pojazdy i rezerwacje, a kalendarz warsztatu jest wspólny. Odświeżenie strony zachowuje dane. **Resume** kończy sesję i usuwa jej dane z pamięci.
+
+Do ręcznego sprawdzania funkcji nie trzeba włączać **Record**. Podczas nagrywania wpisane dane mogą trafić do wygenerowanego kodu.
+
+Nagranie daje szkic. Wklej potrzebne kroki do nowego pliku `specs/*.spec.ts` i użyj poniższego importu. Jeśli scenariusz korzysta z przycisku **Symulacja**, dodaj po imporcie `test.use({ controls: true });`. Zachowaj asercje dotyczące wyniku. Nie kopiuj importu z wygenerowanego szablonu Playwright, ponieważ pominiesz symulację API.
 
 ```ts
-import { test, expect } from '../booking'
+import { test, expect } from "../booking";
 
-test('Piątek ma pięć wolnych miejsc', async ({ page }) => {
-  await expect(page.getByText('Wolne miejsca: 5')).toBeVisible()
-})
+test("Piątek ma pięć wolnych miejsc", async ({ page }) => {
+  await expect(page.getByText("Wolne miejsca: 5")).toBeVisible();
+});
 ```
 
 **Uwaga** Zwykła karta przeglądarki i samodzielny `playwright codegen` nie mają tej izolacji. Do prób używaj wyłącznie fikcyjnych danych. Ślady błędów mogą zawierać treści formularza.
 
 ## Co sprawdzamy
 
-| Warstwa | Przypadek | Oczekiwany wynik |
-| --- | --- | --- |
-| Chromium i C# | 08:00, 14:30, cały dzień | Limity odpowiednio 2, 1 i 5. Następny dzień pozostaje niezależny |
-| Chromium | Piątek ze skrytką i pełny poniedziałek | Można wyłączyć skrytkę i wrócić do piątku |
-| Chromium | Sobota i pełna 08:00 w poniedziałek | Zgłoszenie dotyczy poniedziałku o 09:30 |
-| Chromium | Awaria dostępności | Blokada wysyłki i możliwość ponowienia odczytu |
-| Chromium | Konflikt 409 | Aktualizacja dostępności bez powtórzenia POST |
-| Chromium | Zmiana daty podczas pobierania | Anulowanie poprzedniego odczytu i wyczyszczenie godziny |
-| C# | Anulowanie rezerwacji | Zwolnienie godziny |
-| C# | Bezpośrednie przyjęcie w sobotę lub niedzielę | Odrzucenie bez zapisu pojazdu ani wizyty |
+| Warstwa       | Przypadek                                     | Oczekiwany wynik                                                 |
+| ------------- | --------------------------------------------- | ---------------------------------------------------------------- |
+| Chromium i C# | 08:00, 14:30, cały dzień                      | Limity odpowiednio 2, 1 i 5. Następny dzień pozostaje niezależny |
+| Chromium      | Piątek ze skrytką i pełny poniedziałek        | Można wyłączyć skrytkę i wrócić do piątku                        |
+| Chromium      | Sobota i pełna 08:00 w poniedziałek           | Zgłoszenie dotyczy poniedziałku o 09:30                          |
+| Chromium      | Awaria dostępności                            | Blokada wysyłki i możliwość ponowienia odczytu                   |
+| Chromium      | Konflikt 409                                  | Aktualizacja dostępności bez powtórzenia POST                    |
+| Chromium      | Zmiana daty podczas pobierania                | Anulowanie poprzedniego odczytu i wyczyszczenie godziny          |
+| C#            | Anulowanie rezerwacji                         | Zwolnienie godziny                                               |
+| C#            | Bezpośrednie przyjęcie w sobotę lub niedzielę | Odrzucenie bez zapisu pojazdu ani wizyty                         |
 
 [Fixture Playwright](frontend/booking.ts) ustawia zegar na czwartek 3 stycznia 2030. Pierwszą datą jest piątek 4 stycznia. W lokalnym Nuxt nagłówek `x-booking-client-only` pomija serwerowy odczyt godzin. Playwright przechwytuje zapytanie po stronie klienta. Kalendarz istnieje w pamięci tylko w obrębie testu. Przechwytujemy kategorie, dostępność i zapis. Pozostałe żądania poza odczytami lokalnego frontendu są blokowane.
 

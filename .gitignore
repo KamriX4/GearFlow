@@ -48,3 +48,4 @@ Thumbs.db
 tests/frontend/playwright-report/
 tests/frontend/test-results/
 tests/frontend/blob-report/
+/AGENTS.md

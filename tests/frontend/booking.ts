@@ -1,18 +1,45 @@
 import { test as base, expect, type Page } from "@playwright/test";
+import { Session } from "./session";
+import { simulationControls } from "./simulationControls";
 
 export { expect };
 export const friday = "2030-01-04";
 export const monday = "2030-01-07";
 export const full = ["08:00", "08:00", "11:00", "11:00", "14:30"];
 
+// Kolejność i nazwy domyślnych kategorii z DbInitializer.SeedServiceCategoriesAsync.
+const serviceCategories = [
+  ["serwis-olejowy", "Serwis olejowy"],
+  ["silnik-i-osprzet", "Silnik i osprzęt"],
+  ["klimatyzacja", "Klimatyzacja"],
+  ["rozrzad-i-naped", "Rozrząd i napęd"],
+  ["diagnostyka", "Diagnostyka"],
+  ["elektronika", "Elektronika"],
+  ["uklad-hamulcowy", "Układ hamulcowy"],
+  ["zawieszenie-i-uklad-kierowniczy", "Zawieszenie i układ kierowniczy"],
+  ["inne", "Inne / Nietypowa usterka"],
+].map(([slug, name], index) => ({
+  id: index + 1,
+  slug,
+  name,
+  description: null,
+  isActive: true,
+}));
+
 class Calendar {
+  mailCode = "";
+  onMail = (_code: string) => {};
   days = new Map<string, string[]>();
   offline = false;
   posts: string[] = [];
+  private session = new Session();
   beforeRead = async (_date: string) => {};
 
   availability(date: string) {
-    const slots = this.days.get(date) ?? [];
+    const slots = [
+      ...(this.days.get(date) ?? []),
+      ...this.session.occupied(date),
+    ];
     return {
       isDayFull: slots.length >= 5,
       remainingDaily: Math.max(0, 5 - slots.length),
@@ -23,12 +50,99 @@ class Calendar {
     };
   }
 
-  async attach(page: Page) {
+  private full(preferredDate: string) {
+    const current = this.availability(preferredDate.slice(0, 10));
+    return (
+      current.isDayFull ||
+      current.fullSlots.includes(preferredDate.slice(11, 16))
+    );
+  }
+
+  async attach(page: Page, controls: boolean) {
+    if (controls) await page.context().addInitScript(simulationControls);
     await page.context().route("**/*", async (route) => {
       const request = route.request();
       const url = new URL(request.url());
       const path = url.pathname;
       const method = request.method();
+      const fail = (status: number, message: string) =>
+        route.fulfill({ status, json: { message } });
+      if (method === "POST" && path === "/api/Auth/register") {
+        const result = this.session.register(request.postDataJSON());
+        if (typeof result === "string")
+          return fail(result.startsWith("Odczekaj") ? 429 : 400, result);
+        this.mailCode = result.code;
+        this.onMail(result.code);
+        return route.fulfill({
+          status: 202,
+          json: { verificationId: result.verificationId },
+        });
+      }
+      if (method === "POST" && path === "/api/Auth/register/confirm") {
+        const { email, verificationId, code } = request.postDataJSON();
+        if (!this.session.confirm(email, verificationId, code))
+          return fail(
+            400,
+            "Kod jest błędny, wygasł lub przekroczono limit prób.",
+          );
+        return route.fulfill({ json: { role: "Client" } });
+      }
+      if (method === "POST" && path === "/api/Auth/login") {
+        if (!this.session.login(request.postDataJSON()))
+          return fail(401, "Nieprawidłowy e-mail lub hasło.");
+        return route.fulfill({ status: 204 });
+      }
+      if (method === "POST" && path === "/api/Auth/logout") {
+        this.session.logout();
+        return route.fulfill({ status: 204 });
+      }
+      if (
+        method === "GET" &&
+        (path === "/api/Client" || path === "/api/Client/history")
+      ) {
+        const json =
+          path === "/api/Client"
+            ? this.session.profile()
+            : this.session.history();
+        if (!json || request.headers()["x-gearflow"] !== "web")
+          return route.fulfill({ status: 401 });
+        return route.fulfill({ json });
+      }
+      if (path === "/api/Bookings/status" && method === "POST") {
+        const json = this.session.status(request.postDataJSON().token);
+        return json ? route.fulfill({ json }) : route.fulfill({ status: 404 });
+      }
+      if (method === "POST" && path === "/api/Client/vehicles") {
+        if (
+          !this.session.profile() ||
+          request.headers()["x-gearflow"] !== "web"
+        )
+          return route.fulfill({ status: 401 });
+        const data = request.postDataJSON();
+        if (data.vin && data.vin.trim().length !== 17)
+          return fail(400, "Numer VIN musi mieć 17 znaków.");
+        const json = this.session.addVehicle(data);
+        return json
+          ? route.fulfill({ json })
+          : fail(400, "Podaj markę i model pojazdu.");
+      }
+      if (
+        controls &&
+        method === "POST" &&
+        url.origin === "http://localhost:3000" &&
+        path === "/api/simulation/decision"
+      ) {
+        const { token, status, reason } = request.postDataJSON();
+        const previous = this.session.status(token);
+        if (
+          previous?.status === "Rejected" &&
+          status === "Confirmed" &&
+          this.full(previous.preferredDate)
+        )
+          return fail(409, "Termin jest już zajęty.");
+        const error = this.session.decide(token, status, reason);
+        return error ? fail(400, error) : route.fulfill({ status: 204 });
+      }
       // Only the browser can intercept API calls. Keep the Nuxt server out of the mock calendar.
       if (
         method === "GET" &&
@@ -40,16 +154,7 @@ class Calendar {
           headers: { ...request.headers(), "x-booking-client-only": "1" },
         });
       if (method === "GET" && path === "/api/ServiceCategories")
-        return route.fulfill({
-          json: [
-            {
-              id: 1,
-              slug: "serwis-olejowy",
-              name: "Serwis olejowy",
-              isActive: true,
-            },
-          ],
-        });
+        return route.fulfill({ json: serviceCategories });
       if (method === "GET" && path === "/api/Bookings/availability") {
         const date = url.searchParams.get("date")!;
         await this.beforeRead(date);
@@ -57,25 +162,18 @@ class Calendar {
         return route.fulfill({ json: this.availability(date) });
       }
       if (method === "POST" && path === "/api/Bookings") {
-        const { preferredDate } = request.postDataJSON();
-        this.posts.push(preferredDate);
-        const date = preferredDate.slice(0, 10);
-        const time = preferredDate.slice(11, 16);
-        const current = this.availability(date);
-        if (current.isDayFull || current.fullSlots.includes(time))
-          return route.fulfill({
-            status: 409,
-            json: { message: "Termin już zajęty" },
-          });
-        this.days.set(date, [...(this.days.get(date) ?? []), time]);
-        return route.fulfill({
-          json: { id: this.posts.length, preferredDate },
-        });
+        const data = request.postDataJSON();
+        this.posts.push(data.preferredDate);
+        if (this.full(data.preferredDate))
+          return fail(409, "Termin już zajęty");
+        const json = this.session.book(data);
+        if (!json) return fail(400, "Sprawdź dane i właściciela pojazdu.");
+        return route.fulfill({ json });
       }
       if (
         method === "GET" &&
         url.origin === "http://localhost:3000" &&
-        !path.startsWith("/api/")
+        (!path.startsWith("/api/") || path.startsWith("/api/_nuxt_icon/"))
       )
         return route.continue();
       return route.abort();
@@ -83,11 +181,12 @@ class Calendar {
   }
 }
 
-export const test = base.extend<{ calendar: Calendar }>({
+export const test = base.extend<{ calendar: Calendar; controls: boolean }>({
+  controls: [false, { option: true }],
   calendar: [
-    async ({ page }, use) => {
+    async ({ page, controls }, use) => {
       const calendar = new Calendar();
-      await calendar.attach(page);
+      await calendar.attach(page, controls);
       await page.clock.setFixedTime(new Date("2030-01-03T10:00:00Z"));
       await page.setExtraHTTPHeaders({ "x-booking-client-only": "1" });
       await page.goto("/rezerwacja");

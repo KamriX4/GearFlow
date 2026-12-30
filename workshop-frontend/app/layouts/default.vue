@@ -41,9 +41,6 @@ const isMobileMenuOpen = ref(false)
             <UButton to="/#jak-to-dziala" color="neutral" variant="ghost"
               >Jak to działa</UButton
             >
-            <UButton to="/status" color="neutral" variant="ghost"
-              >Sprawdź status</UButton
-            >
             <UButton to="/kontakt" color="neutral" variant="ghost"
               >Kontakt</UButton
             >
@@ -67,7 +64,7 @@ const isMobileMenuOpen = ref(false)
           </UButton>
 
           <UButton
-            to="/logowanie"
+            to="/konto"
             color="neutral"
             variant="outline"
             icon="i-lucide-user"
@@ -140,18 +137,6 @@ const isMobileMenuOpen = ref(false)
           </UButton>
 
           <UButton
-            to="/status"
-            color="neutral"
-            variant="ghost"
-            size="lg"
-            icon="i-lucide-search"
-            class="justify-start"
-            @click="isMobileMenuOpen = false"
-          >
-            Sprawdź status
-          </UButton>
-
-          <UButton
             to="/kontakt"
             color="neutral"
             variant="ghost"
@@ -167,7 +152,7 @@ const isMobileMenuOpen = ref(false)
 
           <!-- Strefa Klienta i Umów wizytę w menu mobilnym -->
           <UButton
-            to="/logowanie"
+            to="/konto"
             color="neutral"
             variant="outline"
             size="lg"

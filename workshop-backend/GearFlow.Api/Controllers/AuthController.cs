@@ -3,6 +3,9 @@ using System.Security.Claims;
 using System.Text;
 using BCrypt.Net;
 using GearFlow.Api.Models;
+using GearFlow.Api.Registration;
+using Microsoft.AspNetCore.RateLimiting;
+using System.Net.Mail;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -16,37 +19,57 @@ public class AuthController : ControllerBase
 {
     private readonly GearFlowDbContext _context;
     private readonly IConfiguration _configuration;
+    private readonly RegistrationCodes _codes;
 
-    public AuthController(GearFlowDbContext context, IConfiguration configuration)
+    public AuthController(GearFlowDbContext context, IConfiguration configuration, RegistrationCodes codes)
     {
         _context = context;
         _configuration = configuration;
+        _codes = codes;
     }
 
     // POST: api/Auth/register
     [HttpPost("register")]
+    [EnableRateLimiting("registration")]
     public async Task<IActionResult> Register(RegisterDto dto)
     {
-        if (await _context.Users.AnyAsync(u => u.Email == dto.Email))
+        if (!string.IsNullOrEmpty(dto.Website))
+            return BadRequest(new { message = "Nie udało się rozpocząć rejestracji." });
+
+        var email = dto.Email.Trim().ToLowerInvariant();
+        if (await _context.Users.AnyAsync(u => u.Email == email))
         {
             return BadRequest(new { message = "Użytkownik o podanym adresie e-mail już istnieje." });
         }
 
-        // Domyślnie rejestrujemy jako Client, chyba że podano inną rolę przy testach
-        var allowedRoles = new[] { "Client", "Mechanic", "Advisor", "Admin" };
-        var role = allowedRoles.Contains(dto.Role) ? dto.Role! : "Client";
-
         var user = new User
         {
-            Email = dto.Email,
+            Email = email,
             PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password),
-            FirstName = dto.FirstName,
-            LastName = dto.LastName,
-            Phone = dto.Phone,
-            Role = role,
-            CreatedAt = DateTime.UtcNow
+            FirstName = dto.FirstName.Trim(),
+            LastName = dto.LastName.Trim(),
+            Phone = dto.Phone.Trim(),
+            Role = "Client"
         };
 
+        var (id, throttled) = await _codes.SendAsync(user, HttpContext.RequestAborted);
+        if (throttled)
+            return StatusCode(429, new { message = "Odczekaj minutę przed wysłaniem kolejnego kodu." });
+        if (id == null)
+            return StatusCode(503, new { message = "Nie udało się wysłać kodu. Spróbuj ponownie później." });
+        return Accepted(new { verificationId = id });
+    }
+
+    [HttpPost("register/confirm")]
+    [EnableRateLimiting("registration-confirm")]
+    public async Task<IActionResult> ConfirmRegistration(ConfirmRegistrationDto dto)
+    {
+        var user = _codes.Consume(dto.Email.Trim().ToLowerInvariant(), dto.VerificationId, dto.Code);
+        if (user == null)
+            return BadRequest(new { message = "Kod jest błędny, wygasł lub przekroczono limit prób. Możesz poprosić o nowy kod." });
+        if (await _context.Users.AnyAsync(u => u.Email == user.Email))
+            return Conflict(new { message = "Konto już istnieje. Zaloguj się." });
+        user.CreatedAt = DateTime.UtcNow;
         _context.Users.Add(user);
         await _context.SaveChangesAsync();
 
@@ -72,6 +95,12 @@ public class AuthController : ControllerBase
 
         var token = GenerateJwtToken(user);
 
+        if (Request.Headers["X-GearFlow"] == "web")
+        {
+            Response.Cookies.Append("gearflow-session", token, SessionOptions());
+            return NoContent();
+        }
+
         return Ok(new
         {
             token,
@@ -85,6 +114,23 @@ public class AuthController : ControllerBase
                 user.Role
             }
         });
+    }
+
+    private CookieOptions SessionOptions() => new()
+    {
+        HttpOnly = true,
+        Secure = Request.IsHttps,
+        SameSite = SameSiteMode.Strict,
+        Path = "/api",
+        MaxAge = TimeSpan.FromDays(7)
+    };
+
+    [HttpPost("logout")]
+    public IActionResult Logout()
+    {
+        if (Request.Headers["X-GearFlow"] != "web") return BadRequest();
+        Response.Cookies.Delete("gearflow-session", SessionOptions());
+        return NoContent();
     }
 
     private string GenerateJwtToken(User user)
@@ -113,7 +159,12 @@ public class AuthController : ControllerBase
     }
 }
 
-public class RegisterDto
+public record ConfirmRegistrationDto(
+    [Required, EmailAddress, MaxLength(100)] string Email,
+    Guid VerificationId,
+    [Required, RegularExpression(@"^[0-9]{6}$", ErrorMessage = "Wpisz sześć cyfr kodu.")] string Code);
+
+public class RegisterDto : IValidatableObject
 {
     [Required(ErrorMessage = "Adres e-mail jest wymagany.")]
     [EmailAddress(ErrorMessage = "Nieprawidłowy format adresu e-mail (brak znaku @ lub domeny).")]
@@ -125,6 +176,12 @@ public class RegisterDto
     [RegularExpression(@"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).+$",
         ErrorMessage = "Hasło musi zawierać co najmniej jedną małą literę, jedną wielką literę oraz jedną cyfrę.")]
     public string Password { get; set; } = null!;
+
+    [Required(ErrorMessage = "Powtórz hasło.")]
+    [Compare(nameof(Password), ErrorMessage = "Hasła muszą być identyczne.")]
+    public string ConfirmPassword { get; set; } = null!;
+
+    public string? Website { get; set; }
 
     [Required(ErrorMessage = "Imię jest wymagane.")]
     [MinLength(2, ErrorMessage = "Imię musi mieć co najmniej 2 znaki.")]
@@ -141,7 +198,18 @@ public class RegisterDto
         ErrorMessage = "Podaj poprawny 9-cyfrowy numer telefonu (np. 500600700 lub +48 500 600 700).")]
     public string Phone { get; set; } = null!;
 
-    public string? Role { get; set; } = "Client";
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (!MailAddress.TryCreate(Email, out var address) || address.Address != Email
+            || !address.Host.Contains('.') || Email.Any(c => c > 127 || char.IsWhiteSpace(c)))
+            yield return new ValidationResult("Podaj poprawny adres e-mail.", [nameof(Email)]);
+        if (FirstName.Trim().Length < 2 || !FirstName.Any(char.IsLetter))
+            yield return new ValidationResult("Podaj poprawne imię.", [nameof(FirstName)]);
+        if (LastName.Trim().Length < 2 || !LastName.Any(char.IsLetter))
+            yield return new ValidationResult("Podaj poprawne nazwisko.", [nameof(LastName)]);
+        if (Encoding.UTF8.GetByteCount(Password) > 72)
+            yield return new ValidationResult("Hasło jest zbyt długie (maks. 72 bajty UTF-8).", [nameof(Password)]);
+    }
 }
 
 public class LoginDto

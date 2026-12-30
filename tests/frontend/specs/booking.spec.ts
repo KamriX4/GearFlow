@@ -1,5 +1,26 @@
 import { test, expect, fillForm, friday, monday, full } from "../booking";
 
+test("Formularz pokazuje dziewięć kategorii i pozwala wybrać kilka usług", async ({
+  page,
+}) => {
+  for (const name of [
+    "Serwis olejowy",
+    "Silnik i osprzęt",
+    "Klimatyzacja",
+    "Rozrząd i napęd",
+    "Diagnostyka",
+    "Elektronika",
+    "Układ hamulcowy",
+    "Zawieszenie i układ kierowniczy",
+    "Inne / Nietypowa usterka",
+  ]) {
+    await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+  }
+  await page.getByRole("button", { name: "Klimatyzacja" }).click();
+  await page.getByRole("button", { name: "Układ hamulcowy" }).click();
+  await expect(page.getByText("Wybrane obszary (2)")).toBeVisible();
+});
+
 test("Dwie wizyty o 08:00 i jedna o 14:30 blokują godziny, piąta zamyka dzień", async ({
   page,
   calendar,
