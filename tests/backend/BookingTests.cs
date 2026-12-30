@@ -1,9 +1,11 @@
 using GearFlow.Api.Controllers;
 using GearFlow.Api.Models;
+using GearFlow.Api.Notifications;
 using GearFlow.Api.Registration;
 using Microsoft.Extensions.Caching.Memory;
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json;
@@ -24,9 +26,85 @@ public sealed class BookingTests : IDisposable
         db.Database.EnsureCreated();
         db.ServiceCategories.Add(new ServiceCategory { Id = 1, Name = "Test", Slug = "test" });
         db.SaveChanges();
-        api = new BookingsController(db) {
+        api = CreateApi();
+    }
+
+    private BookingsController CreateApi(IBookingNotificationQueue? queue = null, string? site = null)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        config["BookingNotifications:PublicSiteUrl"] = site;
+        var notifications = new BookingNotifications(db, config,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<BookingNotifications>.Instance, queue);
+        return new BookingsController(db, new EphemeralDataProtectionProvider(), notifications) {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };
+    }
+
+    private sealed class TestQueue : IBookingNotificationQueue
+    {
+        public List<(int Id, BookingMessage Sms, BookingMessage? Email)> Messages { get; } = [];
+        public bool Fail { get; set; }
+
+        public Task EnqueueAsync(int bookingId, BookingMessage sms, BookingMessage? email)
+        {
+            if (Fail) throw new InvalidOperationException();
+            Messages.Add((bookingId, sms, email));
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task SubmissionPreparesTheSamePrivateLinkForSmsAndOptionalEmail()
+    {
+        var queue = new TestQueue();
+        var controller = CreateApi(queue, "https://garage.example.org");
+        controller.Request.Host = new HostString("other.example.org");
+        var request = new CreateBookingRequest(null, "Auto", "Test", null, null, null, null, null,
+            Monday.AddHours(8), "Test serwisu", "500600700", "Jan Test", "jan@example.org", [1]);
+        var submitted = Json((await controller.PostBooking(request)).Result!);
+        var token = submitted.GetProperty("trackingToken").GetGuid();
+        var link = $"https://garage.example.org/status#{token:D}";
+        var messages = Assert.Single(queue.Messages);
+        Assert.Equal(db.Bookings.Single().Id, messages.Id);
+        Assert.Equal("500600700", messages.Sms.Recipient);
+        Assert.Contains(link, messages.Sms.Body);
+        Assert.Equal("jan@example.org", messages.Email!.Recipient);
+        Assert.Contains(link, messages.Email.Body);
+        Assert.Contains("Termin nie jest jeszcze potwierdzony", messages.Email.Body);
+        Assert.DoesNotContain("Test serwisu", messages.Email.Body);
+        Assert.IsType<OkObjectResult>((await controller.PostBooking(request with { GuestEmail = null })).Result);
+        Assert.Null(queue.Messages[1].Email);
+        Assert.IsType<ConflictObjectResult>((await controller.PostBooking(request)).Result);
+        Assert.Equal(2, queue.Messages.Count);
+
+        var owner = new User
+        {
+            Email = "owner@example.org", Role = "Client", FirstName = "Jan", LastName = "Test",
+            PasswordHash = "test", Phone = "000000000"
+        };
+        db.Users.Add(owner);
+        await db.SaveChangesAsync();
+        controller.HttpContext.User = new ClaimsPrincipal(
+            new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, owner.Id.ToString())], "test"));
+        Assert.IsType<OkObjectResult>((await controller.PostBooking(
+            request with { PreferredDate = Monday.AddHours(11) })).Result);
+        Assert.Equal(owner.Email, queue.Messages[2].Email!.Recipient);
+        Assert.Equal(request.ContactPhone, queue.Messages[2].Sms.Recipient);
+    }
+
+    [Fact]
+    public async Task MissingSiteOrUnavailableQueueNeverInvalidatesASavedBooking()
+    {
+        var queue = new TestQueue();
+        var request = new CreateBookingRequest(null, "Auto", "Test", null, null, null, null, null,
+            Monday.AddHours(8), "Test serwisu", "500600700", "Jan Test", null, [1]);
+        Assert.IsType<OkObjectResult>((await CreateApi(queue).PostBooking(request)).Result);
+        Assert.Empty(queue.Messages);
+        queue.Fail = true;
+        var result = await CreateApi(queue, "https://garage.example.org").PostBooking(request);
+        var token = Json(result.Result!).GetProperty("trackingToken").GetGuid();
+        Assert.Equal("Pending", Json(await api.Track(new(token))).GetProperty("status").GetString());
+        Assert.Equal(2, db.Bookings.Count());
     }
 
     private async Task<IActionResult> Book(int hour, int minute = 0, int day = 0) =>
@@ -77,6 +155,81 @@ public sealed class BookingTests : IDisposable
     private static JsonElement Json(IActionResult result) =>
         JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(result).Value, JsonSerializerOptions.Web);
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PrivateLinkTracksOnlyItsOwnRepairFromActualIntake(bool signedIn)
+    {
+        if (signedIn)
+        {
+            var client = new User
+            {
+                Email = "client@example.org", Role = "Client", FirstName = "Jan", LastName = "Test",
+                PasswordHash = "test", Phone = "000000000"
+            };
+            db.Users.Add(client);
+            await db.SaveChangesAsync();
+            api.HttpContext.User = new ClaimsPrincipal(
+                new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, client.Id.ToString())], "test"));
+        }
+        var token = Json(await Book(8)).GetProperty("trackingToken").GetGuid();
+        var booking = db.Bookings.Single();
+        var advisor = new User
+        {
+            Email = "advisor@example.org", Role = "Advisor", FirstName = "Jan", LastName = "Test",
+            PasswordHash = "test", Phone = "000000000"
+        };
+        db.Users.Add(advisor);
+        await db.SaveChangesAsync();
+        var clock = new Clock { Now = new DateTimeOffset(2030, 1, 7, 7, 12, 0, TimeSpan.Zero) };
+        var orders = new WorkOrdersController(db, clock) { ControllerContext = api.ControllerContext };
+        orders.HttpContext.User = new ClaimsPrincipal(
+            new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, advisor.Id.ToString())], "test"));
+        Assert.IsType<ConflictObjectResult>((await orders.ReceiveVehicle(booking.Id, new(120000))).Result);
+        Assert.IsType<OkObjectResult>(await api.UpdateBookingStatus(booking.Id, new("Confirmed")));
+        Assert.False(Json(await api.Track(new(token))).TryGetProperty("repair", out _));
+        Assert.IsType<CreatedAtActionResult>((await orders.ReceiveVehicle(booking.Id, new(120000))).Result);
+        Assert.IsType<ConflictObjectResult>((await orders.ReceiveVehicle(booking.Id, new(120001))).Result);
+        Assert.IsType<ConflictObjectResult>(await api.UpdateBookingStatus(booking.Id, new("Cancelled")));
+        var order = db.WorkOrders.Single();
+        Assert.Equal(advisor.Id, order.AdvisorId);
+        Assert.Equal(booking.VehicleId, order.VehicleId);
+        Assert.Equal(signedIn, order.ClientId.HasValue);
+        Assert.Equal(booking.ClientId, order.ClientId);
+        Assert.Equal(signedIn ? null : booking.ContactPhone, order.GuestPhone);
+        var intake = clock.Now.UtcDateTime;
+        clock.Now = clock.Now.AddHours(3);
+        db.ChangeTracker.Clear();
+        var repair = Json(await api.Track(new(token))).GetProperty("repair");
+        Assert.Equal("Received", repair.GetProperty("status").GetString());
+        Assert.Equal(2, repair.EnumerateObject().Count());
+        Assert.Equal(DateTimeKind.Utc, repair.GetProperty("receivedAt").GetDateTime().Kind);
+        Assert.IsType<BadRequestObjectResult>(await orders.UpdateRepairStatus(order.Id, new("Invalid")));
+        foreach (var stage in new[] { "Diagnostics", "AwaitingApproval", "WaitingForParts", "InProgress",
+            "QualityCheck", "Ready", "Completed", "Rejected", "Cancelled" })
+        {
+            Assert.IsType<NoContentResult>(await orders.UpdateRepairStatus(order.Id, new(stage)));
+            var data = Json(await api.Track(new(token)));
+            Assert.Equal(4, data.EnumerateObject().Count());
+            Assert.Equal("Confirmed", data.GetProperty("status").GetString());
+            Assert.Equal(stage, data.GetProperty("repair").GetProperty("status").GetString());
+            Assert.Equal(intake, data.GetProperty("repair").GetProperty("receivedAt").GetDateTime());
+        }
+        Assert.IsType<NotFoundResult>(await api.Track(new(order.PublicTrackingToken)));
+        db.ChangeTracker.Clear();
+        order.CreatedAt = clock.Now.UtcDateTime;
+        Assert.IsType<NoContentResult>(await orders.PutWorkOrder(order.Id, order));
+        Assert.Equal(intake, Json(await api.Track(new(token))).GetProperty("repair").GetProperty("receivedAt").GetDateTime());
+        var second = new Booking
+        {
+            VehicleId = booking.VehicleId, ClientId = booking.ClientId, Status = "Confirmed", PreferredDate = Monday.AddDays(1),
+            ContactPhone = booking.ContactPhone, FaultDescription = "Kolejna wizyta"
+        };
+        db.Bookings.Add(second);
+        await db.SaveChangesAsync();
+        Assert.False(Json(await api.Track(new(second.PublicTrackingToken))).TryGetProperty("repair", out _));
+    }
+
     [Fact]
     public async Task PrivateLinkTracksDecisionWithoutExposingClientOrSequentialId()
     {
@@ -103,6 +256,57 @@ public sealed class BookingTests : IDisposable
         var confirmed = Json(await api.Track(new(token)));
         Assert.Equal("Confirmed", confirmed.GetProperty("status").GetString());
         Assert.Equal(JsonValueKind.Null, confirmed.GetProperty("rejectionReason").ValueKind);
+    }
+
+    [Fact]
+    public async Task PrivateDetailsIncludeOptionalFieldsButRequireGuestVerification()
+    {
+        var result = await api.PostBooking(new CreateBookingRequest(null, "Ford", "Kuga", 2018,
+            "Diesel", "Manualna", "gka 12345", "abcdefghijkl12345", Monday.AddHours(8),
+            "Stuki z przodu", "500 600 700", "Jan Test", "jan@example.org", [1]));
+        var token = Json(result.Result!).GetProperty("trackingToken").GetGuid();
+        db.ChangeTracker.Clear();
+        Assert.Equal(403, Assert.IsType<StatusCodeResult>(await api.Details(new(token))).StatusCode);
+        Assert.Equal(403, Assert.IsType<StatusCodeResult>(await api.Details(new(token, "999999999"))).StatusCode);
+        var details = Json(await api.Details(new(token, "500600700")));
+        var car = details.GetProperty("vehicle");
+        Assert.Equal("Kuga", car.GetProperty("model").GetString());
+        Assert.Equal("Ford", car.GetProperty("brand").GetString());
+        Assert.Equal("GKA 12345", car.GetProperty("licensePlate").GetString());
+        Assert.Equal("ABCDEFGHIJKL12345", car.GetProperty("vin").GetString());
+        Assert.Equal(2018, car.GetProperty("year").GetInt32());
+        Assert.Equal("Diesel", car.GetProperty("fuelType").GetString());
+        Assert.Equal("Manualna", car.GetProperty("transmissionType").GetString());
+        Assert.Equal("Test", details.GetProperty("services")[0].GetString());
+        Assert.Equal("Stuki z przodu", details.GetProperty("faultDescription").GetString());
+        Assert.Equal("jan@example.org", details.GetProperty("email").GetString());
+        Assert.Equal("Jan Test", details.GetProperty("name").GetString());
+        Assert.False(car.TryGetProperty("id", out _));
+        Assert.Equal(3, Json(await api.Track(new(token))).EnumerateObject().Count());
+        await api.UpdateBookingStatus(db.Bookings.Single().Id, new("Confirmed"));
+        api.Request.Headers.Cookie = api.Response.Headers.SetCookie.Single()!.Split(';')[0];
+        Assert.Equal("500 600 700", Json(await api.Details(new(token))).GetProperty("contactPhone").GetString());
+    }
+
+    [Fact]
+    public async Task RetryRequiresRejectionAndGuestCookieOrMatchingPhone()
+    {
+        var token = Json(await Book(8)).GetProperty("trackingToken").GetGuid();
+        var cookie = api.Response.Headers.SetCookie.Single()!.Split(';')[0];
+        Assert.IsType<NotFoundResult>(await api.RetryForm(new(token, "000000000")));
+        await api.UpdateBookingStatus(db.Bookings.Single().Id, new("Rejected", "Termin zajęty"));
+        db.ChangeTracker.Clear();
+        Assert.Equal(403, Assert.IsType<StatusCodeResult>(await api.RetryForm(new(token))).StatusCode);
+        Assert.Equal(403, Assert.IsType<StatusCodeResult>(await api.RetryForm(new(token, "111111111"))).StatusCode);
+        var draft = Json(await api.RetryForm(new(token, "000 000 000")));
+        Assert.False(draft.TryGetProperty("preferredDate", out _));
+        Assert.Equal(JsonValueKind.Null, draft.GetProperty("vehicleId").ValueKind);
+        Assert.Equal("Auto", draft.GetProperty("vehicle").GetProperty("brand").GetString());
+        Assert.Equal(1, draft.GetProperty("categoryIds")[0].GetInt32());
+        api.Request.Headers.Cookie = cookie;
+        Assert.Equal("Test serwisu", Json(await api.RetryForm(new(token))).GetProperty("faultDescription").GetString());
+        Assert.Equal(3, Json(await api.Track(new(token))).EnumerateObject().Count());
+        Assert.Single(db.Bookings);
     }
 
     [Fact]
@@ -139,6 +343,16 @@ public sealed class BookingTests : IDisposable
         Assert.IsType<OkObjectResult>(visit.Result);
         Assert.Equal(vehicle.Id, Assert.Single(db.Bookings).VehicleId);
         Assert.Single(db.Vehicles);
+        var token = Json(visit.Result!).GetProperty("trackingToken").GetGuid();
+        await api.UpdateBookingStatus(db.Bookings.Single().Id, new("Rejected", "Termin zajęty"));
+        Assert.Equal(vehicle.Id, Json(await api.RetryForm(new(token))).GetProperty("vehicleId").GetInt32());
+        var details = Json(await api.Details(new(token)));
+        Assert.Equal(owner.Email, details.GetProperty("email").GetString());
+        Assert.Equal("Jan Test", details.GetProperty("name").GetString());
+        api.HttpContext.User = new ClaimsPrincipal(
+            new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, (owner.Id + 1).ToString())], "test"));
+        Assert.IsType<UnauthorizedResult>(await api.RetryForm(new(token, "000000000")));
+        Assert.IsType<UnauthorizedResult>(await api.Details(new(token, "000000000")));
     }
 
     [Fact]

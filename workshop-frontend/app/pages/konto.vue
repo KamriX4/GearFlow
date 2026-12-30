@@ -16,13 +16,6 @@ interface ClientHistory {
     createdAt: string
   }>
 }
-const orderStates: Record<string, string> = {
-  Received: 'Przyjęte',
-  InProgress: 'W realizacji',
-  Completed: 'Zakończone',
-  Ready: 'Do odbioru',
-  Cancelled: 'Anulowane'
-}
 const api = useClientApi()
 const profile = ref<ClientProfile>()
 const history = ref<ClientHistory>()
@@ -186,7 +179,7 @@ onMounted(load)
               class="p-4"
             >
               <UBadge color="neutral" variant="subtle">{{
-                orderStates[order.status] ?? order.status
+                repairState(order.status).label
               }}</UBadge>
               <p class="mt-2 font-semibold wrap-anywhere">
                 {{ order.brand }} {{ order.model }}

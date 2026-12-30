@@ -1,8 +1,12 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using GearFlow.Api.Models;
+using GearFlow.Api.Notifications;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace GearFlow.Api.Controllers;
@@ -13,10 +17,15 @@ namespace GearFlow.Api.Controllers;
 public class BookingsController : ControllerBase
 {
     private readonly GearFlowDbContext _context;
+    private readonly BookingNotifications _notifications;
+    private readonly ITimeLimitedDataProtector _guestRetry;
 
-    public BookingsController(GearFlowDbContext context)
+    public BookingsController(GearFlowDbContext context, IDataProtectionProvider protection,
+        BookingNotifications notifications)
     {
         _context = context;
+        _notifications = notifications;
+        _guestRetry = protection.CreateProtector("GearFlow.GuestRetry.v1").ToTimeLimitedDataProtector();
     }
 
     // GET: api/Bookings
@@ -55,12 +64,108 @@ public class BookingsController : ControllerBase
             .Where(b => b.PublicTrackingToken == req.Token)
             .Select(b => new
             {
+                b.VehicleId, b.ClientId,
+                order = b.WorkOrders.OrderBy(w => w.Id)
+                    .Select(w => new { w.Status, w.CreatedAt, w.VehicleId, w.ClientId })
+                    .FirstOrDefault(),
                 status = b.Status,
                 preferredDate = b.PreferredDate,
                 rejectionReason = b.Status == "Rejected" ? b.RejectionReason : null
             })
             .SingleOrDefaultAsync();
-        return result == null ? NotFound() : Ok(result);
+        if (result == null) return NotFound();
+        if (result.status == "Confirmed" && result.order is { } order &&
+            order.VehicleId == result.VehicleId && order.ClientId == result.ClientId)
+        {
+            return Ok(new
+            {
+                result.status, result.preferredDate, result.rejectionReason,
+                repair = new
+                {
+                    status = RepairStages.IsKnown(order.Status) ? order.Status : "Unknown",
+                    // SQL Server nie zachowuje DateTimeKind dla zapisanego czasu UTC.
+                    receivedAt = DateTime.SpecifyKind(order.CreatedAt, DateTimeKind.Utc)
+                }
+            });
+        }
+        return Ok(new { result.status, result.preferredDate, result.rejectionReason });
+    }
+
+    private static string RetryCookie(Guid token) => "gearflow-retry-" + token.ToString("N")[..12];
+
+    private bool HasGuestCookie(Guid token)
+    {
+        if (!Request.Cookies.TryGetValue(RetryCookie(token), out var value)) return false;
+        try { return _guestRetry.Unprotect(value) == token.ToString(); }
+        catch (CryptographicException) { return false; }
+    }
+
+    private static string PhoneDigits(string? phone) =>
+        new((phone ?? "").Where(char.IsAsciiDigit).ToArray());
+
+    // Sam link do statusu nie uprawnia do odczytu danych formularza.
+    [AllowAnonymous]
+    [HttpPost("retry")]
+    [EnableRateLimiting("booking-retry")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public Task<IActionResult> RetryForm([FromBody] RetryBookingRequest req) =>
+        ReadBookingDetails(req, forRetry: true);
+
+    [AllowAnonymous]
+    [HttpPost("details")]
+    [EnableRateLimiting("booking-retry")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public Task<IActionResult> Details([FromBody] RetryBookingRequest req) =>
+        ReadBookingDetails(req, forRetry: false);
+
+    private async Task<IActionResult> ReadBookingDetails(RetryBookingRequest req, bool forRetry)
+    {
+        if (req.Token == Guid.Empty) return NotFound();
+        var booking = await _context.Bookings.AsNoTracking()
+            .Where(b => b.PublicTrackingToken == req.Token && (!forRetry || b.Status == "Rejected"))
+            .Select(b => new
+            {
+                b.ClientId, b.VehicleId, b.Vehicle.OwnerId,
+                b.ContactPhone, b.FaultDescription,
+                name = b.Client == null ? b.GuestName : b.Client.FirstName + " " + b.Client.LastName,
+                email = b.Client == null ? b.GuestEmail : b.Client.Email,
+                categories = b.Categories.OrderBy(c => c.Id).Select(c => new { c.Id, c.Name, c.IsActive }).ToList(),
+                vehicle = new
+                {
+                    b.Vehicle.Brand, b.Vehicle.Model, b.Vehicle.Year, b.Vehicle.FuelType,
+                    b.Vehicle.TransmissionType, b.Vehicle.LicensePlate, b.Vehicle.Vin
+                }
+            }).SingleOrDefaultAsync();
+        if (booking == null || booking.OwnerId != booking.ClientId) return NotFound();
+
+        if (booking.ClientId is int owner)
+        {
+            if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) || id != owner)
+                return Unauthorized();
+        }
+        else if (!HasGuestCookie(req.Token))
+        {
+            var phone = PhoneDigits(req.Phone);
+            if (phone.Length < 9 || phone != PhoneDigits(booking.ContactPhone))
+                return StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        if (!forRetry)
+            return Ok(new
+            {
+                booking.vehicle, booking.FaultDescription, booking.ContactPhone,
+                booking.name, booking.email,
+                services = booking.categories.Select(c => c.Name)
+            });
+
+        return Ok(new
+        {
+            vehicleId = booking.ClientId.HasValue ? (int?)booking.VehicleId : null,
+            booking.vehicle, booking.FaultDescription, booking.ContactPhone,
+            categoryIds = booking.categories.Where(c => c.IsActive).Select(c => c.Id),
+            guestName = booking.ClientId.HasValue ? null : booking.name,
+            guestEmail = booking.ClientId.HasValue ? null : booking.email
+        });
     }
 
     private IQueryable<Booking> ActiveBookings(DateTime date) =>
@@ -110,6 +215,8 @@ public class BookingsController : ControllerBase
             return BadRequest();
         }
 
+        if (await _context.WorkOrders.AnyAsync(w => w.BookingId == id))
+            return Conflict(new { message = "Pojazd jest już przyjęty. Edytuj zlecenie." });
         var entry = _context.Entry(booking);
         entry.State = EntityState.Modified;
         entry.Property(b => b.PublicTrackingToken).IsModified = false;
@@ -226,7 +333,19 @@ public class BookingsController : ControllerBase
 
         _context.Bookings.Add(booking);
         await _context.SaveChangesAsync();
+        await _notifications.OnSubmittedAsync(booking);
 
+        if (currentUserId == null)
+        {
+            var lifetime = TimeSpan.FromDays(30);
+            var token = booking.PublicTrackingToken;
+            Response.Cookies.Append(RetryCookie(token), _guestRetry.Protect(token.ToString(), lifetime),
+                new CookieOptions
+                {
+                    HttpOnly = true, Secure = Request.IsHttps, SameSite = SameSiteMode.Strict,
+                    Path = "/api/Bookings", MaxAge = lifetime
+                });
+        }
         return Ok(new
         {
             trackingToken = booking.PublicTrackingToken,
@@ -266,11 +385,14 @@ public class BookingsController : ControllerBase
             return BadRequest(new { message = "Nieprawidłowy status rezerwacji." });
         }
 
+        await using var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
         var booking = await _context.Bookings.FindAsync(id);
         if (booking == null)
         {
             return NotFound(new { message = "Nie znaleziono rezerwacji." });
         }
+        if (await _context.WorkOrders.AnyAsync(w => w.BookingId == id))
+            return Conflict(new { message = "Pojazd jest już przyjęty. Zmień status naprawy." });
 
         if (req.Status == "Rejected" && string.IsNullOrWhiteSpace(req.RejectionReason))
             return BadRequest(new { message = "Podaj powód odrzucenia rezerwacji." });
@@ -278,6 +400,7 @@ public class BookingsController : ControllerBase
         booking.Status = req.Status;
         booking.RejectionReason = req.Status == "Rejected" ? req.RejectionReason!.Trim() : null;
         await _context.SaveChangesAsync();
+        await transaction.CommitAsync();
 
         return Ok(new
         {
@@ -289,6 +412,7 @@ public class BookingsController : ControllerBase
 }
 
 public record TrackBookingRequest(Guid Token);
+public record RetryBookingRequest(Guid Token, [MaxLength(40)] string? Phone = null);
 public record UpdateBookingStatusRequest([Required] string Status, [MaxLength(500)] string? RejectionReason = null);
 public record CreateBookingRequest(
     int? VehicleId,

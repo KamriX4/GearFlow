@@ -8,6 +8,16 @@ Playwright sprawdza formularz w Chromium z symulowanym API. xUnit sprawdza kontr
 
 Kompleksowa aplikacja webowa wspomagająca obsługę zleceń serwisowych, ewidencję pojazdów i klientów, rezerwacje wizyt, kosztorysowanie napraw oraz komunikację z klientem.
 
+## Prywatny link do rezerwacji
+
+Po zapisie formularz otwiera `/status#<token>`. Przycisk **Kopiuj link** pojawia się przy pierwszym przejściu po wysłaniu zgłoszenia. Samo otwarcie statusu nie tworzy kolejnej wizyty.
+
+Po potwierdzeniu terminu warsztat rejestruje faktyczne przyjęcie auta przez `POST /api/WorkOrders/from-booking/{bookingId}` z przebiegiem, np. `{"intakeMileage":120000}`. Ta operacja tworzy zlecenie powiązane z wizytą. Od tego momentu ten sam link pokazuje **Status naprawy** i czas przyjęcia z `WorkOrder.CreatedAt` w strefie Europe/Warsaw. Dotyczy to również wcześniej powiązanych zleceń.
+
+Pracownik aktualizuje etap przez `PATCH /api/WorkOrders/{id}/status`, np. `{"status":"WaitingForParts"}`. Dostępne wartości to `Received`, `Diagnostics`, `AwaitingApproval`, `WaitingForParts`, `InProgress`, `QualityCheck`, `Ready`, `Completed`, `Rejected` i `Cancelled`. Obie operacje wymagają logowania z rolą Admin, Advisor lub Mechanic.
+
+**Wysyłka linków przez SMS i e-mail jest wyłączona.** [BookingNotifications](workshop-backend/GearFlow.Api/Notifications/BookingNotifications.cs) zawiera szablony i wybór odbiorców. Docelowo trzeba podłączyć implementację `IBookingNotificationQueue` z obsługą obu kanałów w API oraz ustawić `BookingNotifications__PublicSiteUrl` na publiczny adres HTTPS frontendu, np. `https://serwis.example.org`. Sama konfiguracja adresu nie włącza wysyłki. Kody rejestracyjne korzystają z osobnej konfiguracji SMTP.
+
 ## Stack technologiczny
 * **Backend:** ASP.NET Core Web API (.NET 10), Entity Framework Core (Code-First + Migracje), SQL Server, uwierzytelnianie JWT Bearer, hashowanie haseł BCrypt, Swagger / OpenAPI
 * **Frontend:** Nuxt 4, Vue 3, TypeScript, Nuxt UI

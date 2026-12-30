@@ -1,10 +1,21 @@
 <script setup lang="ts">
-definePageMeta({ key: (route) => String(route.query.pojazd ?? 'new') })
+import BookingTerm from '~/components/BookingTerm.vue'
+
+definePageMeta({
+  key: (route) => route.query.ponow === '1' ? 'retry' : String(route.query.pojazd ?? 'new')
+})
 useSeoMeta({
   title: 'Umów wizytę w serwisie | GearFlow'
 })
 
 const {
+  isRetry,
+  retryReady,
+  retryPhone,
+  retryPhoneError,
+  retryProblem,
+  retryBusy,
+  restoreBooking,
   profile,
   profilePending,
   profileError,
@@ -40,52 +51,86 @@ const {
   guestName,
   contactPhone,
   guestEmail,
-  touched,
-  errors,
-  validationMessages,
-  isFormValid,
-  shouldShowError,
+  errors: validationErrors,
+  invalidFields,
   toggleCategory,
   selectSlot,
   toggleLocker,
   isSubmitting,
   submitError,
-  createdBooking,
   firstFreeSlot,
   submitBooking
 } = useBookingForm()
 
-const link = computed(() =>
-  createdBooking.value
-    ? new URL(
-        statusPath(createdBooking.value.trackingToken),
-        window.location.origin
-      ).href
-    : ''
+type BookingField = keyof typeof validationErrors.value
+const attempted = ref(false)
+const errors = computed<Partial<typeof validationErrors.value>>(() =>
+  attempted.value ? validationErrors.value : {}
 )
-const copied = ref(false)
-const copyFailed = ref(false)
-async function copyLink() {
-  try {
-    await navigator.clipboard.writeText(link.value)
-    copied.value = true
-    copyFailed.value = false
-  } catch {
-    copyFailed.value = true
+
+function fieldAttrs(field: BookingField) {
+  return {
+    id: `booking-${field}`,
+    'aria-invalid': Boolean(errors.value[field]),
+    'aria-describedby': errors.value[field] ? `error-${field}` : undefined
   }
 }
 
+function focusField(field: BookingField) {
+  const target = document.getElementById(`booking-${field}`)
+  if (!target) return
+
+  const control = target.querySelector<HTMLElement>('button:enabled') ?? target
+  control.focus({ preventScroll: true })
+  target.scrollIntoView({
+    block: 'center',
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? 'instant'
+      : 'smooth'
+  })
+}
+
+async function handleSubmit() {
+  attempted.value = true
+  const firstError = invalidFields.value[0]
+  if (firstError) {
+    await nextTick()
+    focusField(firstError)
+    return
+  }
+  const token = await submitBooking()
+  if (!token) return
+
+  newBookingToken.value = token
+  const path = statusPath(token)
+  try {
+    await navigateTo(path, { replace: true })
+  } catch {
+    // Zapis się udał. W razie błędu routera otwórz status bez ponownego POST.
+    window.location.replace(path)
+  }
+}
+
+const newBookingToken = useNewBookingToken()
 const categoriesReady = ref(false)
 onMounted(() => {
   categoriesReady.value = true
 })
+
+if (isRetry) {
+  watch(
+    () => retryReady.value && !categoriesPending.value,
+    () => focusField('date'),
+    { once: true, flush: 'post' }
+  )
+}
 </script>
 
 <template>
   <div class="bg-(--ui-bg-muted) pt-6 pb-8 sm:pt-8 sm:pb-12">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <!-- Nagłówek -->
-      <div v-if="!createdBooking" class="mb-8">
+      <div class="mb-8">
         <UButton
           to="/"
           variant="ghost"
@@ -105,82 +150,44 @@ onMounted(() => {
         </p>
       </div>
 
-      <!-- EKRAN POTWIERDZENIA PO WYSŁANIU -->
-      <UCard
-        v-if="createdBooking"
-        class="mx-auto max-w-xl p-4 text-center sm:p-6"
-      >
-        <div
-          class="text-primary bg-primary/10 mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full"
-        >
-          <UIcon name="i-lucide-check" class="h-8 w-8" />
-        </div>
-        <h1 class="text-2xl font-extrabold">Zgłoszenie przyjęte!</h1>
-        <p class="mt-2 text-sm text-(--ui-text-muted)">
-          Czekamy na decyzję warsztatu. Termin wymaga jeszcze potwierdzenia.
-        </p>
-
-        <div
-          class="mt-6 rounded-lg border border-(--ui-border) bg-(--ui-bg-elevated) p-4 text-left text-sm"
-        >
-          <div class="flex justify-between py-1">
-            <span class="text-(--ui-text-muted)">Pojazd:</span>
-            <span class="ml-3 text-right font-semibold wrap-anywhere">
-              {{ brand }} {{ model }}
-            </span>
-          </div>
-          <div class="flex justify-between py-1">
-            <span class="text-(--ui-text-muted)">Termin:</span>
-            <span class="font-semibold">
-              {{ visitTime(createdBooking.preferredDate) }}
-            </span>
-          </div>
-          <div class="flex justify-between py-1">
-            <span class="text-(--ui-text-muted)">Telefon:</span>
-            <span class="font-semibold">{{ contactPhone }}</span>
-          </div>
-        </div>
-
-        <div class="mt-6 space-y-3">
-          <UButton
-            block
-            size="lg"
-            :to="statusPath(createdBooking.trackingToken)"
-            icon="i-lucide-calendar-clock"
+      <UCard v-if="!retryReady" class="mx-auto max-w-lg">
+        <p v-if="!retryProblem" role="status">Wczytuję dane zgłoszenia…</p>
+        <div v-else class="space-y-4">
+          <form
+            v-if="retryProblem === 'phone'"
+            class="space-y-4"
+            @submit.prevent="restoreBooking"
           >
-            Sprawdź status rezerwacji
-          </UButton>
-          <p class="text-muted text-sm">
-            Zachowaj prywatny link. Każdy, kto go ma, może sprawdzić termin i
-            decyzję warsztatu.
+            <p>Aby wczytać dane zgłoszenia, podaj numer telefonu z rezerwacji.</p>
+            <UFormField label="Telefon z rezerwacji" required>
+              <UInput
+                v-model="retryPhone"
+                type="tel"
+                autocomplete="tel"
+                required
+                maxlength="40"
+                class="w-full"
+                @input="retryPhoneError = false"
+              />
+            </UFormField>
+            <p v-if="retryPhoneError" role="alert" class="text-error text-sm">
+              Numer nie zgadza się z podanym w zgłoszeniu.
+            </p>
+            <UButton type="submit" :loading="retryBusy">Wczytaj dane</UButton>
+          </form>
+          <template v-else-if="retryProblem === 'account'">
+            <p>Zaloguj się na konto, z którego wysłano zgłoszenie, i otwórz rezerwację w panelu.</p>
+            <UButton to="/konto">Przejdź do konta</UButton>
+          </template>
+          <p v-else-if="retryProblem === 'unavailable'" role="alert">
+            Nie można już użyć tego zgłoszenia. Sprawdź jego aktualny status.
           </p>
-          <div class="flex items-center gap-2">
-            <UInput
-              :model-value="link"
-              readonly
-              aria-label="Prywatny link do rezerwacji"
-              class="min-w-0 flex-1"
-              @focus="($event.target as HTMLInputElement).select()"
-            />
-            <UButton
-              color="neutral"
-              variant="outline"
-              :icon="copied ? 'i-lucide-check' : 'i-lucide-copy'"
-              @click="copyLink"
-            >
-              {{ copied ? 'Skopiowano' : 'Kopiuj link' }}
-            </UButton>
-          </div>
-          <p v-if="copyFailed" role="alert" class="text-sm">
-            Zaznacz i skopiuj link z pola powyżej.
-          </p>
-        </div>
-        <div class="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
-          <UButton to="/" color="neutral" variant="ghost">
-            Wróć na stronę główną
-          </UButton>
-          <UButton v-if="profile" to="/konto" color="neutral" variant="outline">
-            Przejdź do Strefy Klienta
+          <template v-else>
+            <p role="alert">Nie udało się wczytać danych. Spróbuj ponownie za chwilę.</p>
+            <UButton :loading="retryBusy" @click="restoreBooking">Spróbuj ponownie</UButton>
+          </template>
+          <UButton to="/rezerwacja" variant="link" color="neutral">
+            Wypełnij nowy formularz
           </UButton>
         </div>
       </UCard>
@@ -211,7 +218,14 @@ onMounted(() => {
               <USkeleton v-for="i in 9" :key="i" class="h-12 rounded-lg" />
             </div>
 
-            <div v-else class="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            <div
+              v-else
+              v-bind="fieldAttrs('categories')"
+              role="group"
+              aria-label="Obszar usługi"
+              tabindex="-1"
+              class="grid grid-cols-2 gap-2.5 sm:grid-cols-3"
+            >
               <button
                 v-for="cat in allServiceCategories"
                 :key="cat.id"
@@ -229,32 +243,34 @@ onMounted(() => {
               </button>
             </div>
             <p
-              v-if="shouldShowError('categories')"
-              class="mt-2 text-xs font-medium text-red-500"
+              v-if="errors.categories"
+              id="error-categories"
+              class="mt-2 text-xs font-medium text-error"
             >
               {{ errors.categories }}
             </p>
 
             <div class="mt-5">
-              <label class="mb-1.5 block text-xs font-semibold">
-                Opis objawów / zakres prac <span class="text-primary">*</span>
+              <label for="booking-faultDescription" class="mb-1.5 block text-xs font-semibold">
+                Opis objawów / zakres prac <span class="text-error">*</span>
               </label>
               <UTextarea
+                v-bind="fieldAttrs('faultDescription')"
                 v-model="faultDescription"
                 :rows="3"
                 variant="none"
                 :ui="{
-                  base: shouldShowError('faultDescription')
-                    ? 'rounded-lg border border-red-500 bg-(--ui-bg) transition focus:border-red-500! focus:ring-1! focus:ring-red-500/20!'
+                  base: errors.faultDescription
+                    ? 'rounded-lg border border-error bg-(--ui-bg) transition focus:border-error! focus:ring-1! focus:ring-error/20!'
                     : 'rounded-lg border border-(--ui-border) bg-(--ui-bg) transition focus:border-primary! focus:ring-1! focus:ring-primary/10!'
                 }"
                 placeholder="Opisz krótko co się dzieje z autem (np. stuki w przednim zawieszeniu na nierównościach, wymiana oleju + komplet filtrów)..."
                 class="w-full"
-                @blur="touched.faultDescription = true"
               />
               <p
-                v-if="shouldShowError('faultDescription')"
-                class="mt-1.5 text-xs font-medium text-red-500"
+                v-if="errors.faultDescription"
+                id="error-faultDescription"
+                class="mt-1.5 text-xs font-medium text-error"
               >
                 {{ errors.faultDescription }}
               </p>
@@ -292,58 +308,61 @@ onMounted(() => {
               class="grid grid-cols-1 gap-4 sm:grid-cols-2"
             >
               <div>
-                <label class="mb-1.5 block text-xs font-semibold">
-                  Marka <span class="text-primary">*</span>
+                <label for="booking-brand" class="mb-1.5 block text-xs font-semibold">
+                  Marka <span class="text-error">*</span>
                 </label>
                 <UInput
+                  v-bind="fieldAttrs('brand')"
                   v-model="brand"
                   placeholder="np. Audi"
-                  :color="shouldShowError('brand') ? 'error' : undefined"
+                  :color="errors.brand ? 'error' : undefined"
                   class="w-full"
-                  @blur="touched.brand = true"
                 />
                 <p
-                  v-if="shouldShowError('brand')"
-                  class="mt-1 text-xs font-medium text-red-500"
+                  v-if="errors.brand"
+                  id="error-brand"
+                  class="mt-1 text-xs font-medium text-error"
                 >
                   {{ errors.brand }}
                 </p>
               </div>
 
               <div>
-                <label class="mb-1.5 block text-xs font-semibold">
-                  Model <span class="text-primary">*</span>
+                <label for="booking-model" class="mb-1.5 block text-xs font-semibold">
+                  Model <span class="text-error">*</span>
                 </label>
                 <UInput
+                  v-bind="fieldAttrs('model')"
                   v-model="model"
                   placeholder="np. Q3 2.0 TDI"
-                  :color="shouldShowError('model') ? 'error' : undefined"
+                  :color="errors.model ? 'error' : undefined"
                   class="w-full"
-                  @blur="touched.model = true"
                 />
                 <p
-                  v-if="shouldShowError('model')"
-                  class="mt-1 text-xs font-medium text-red-500"
+                  v-if="errors.model"
+                  id="error-model"
+                  class="mt-1 text-xs font-medium text-error"
                 >
                   {{ errors.model }}
                 </p>
               </div>
 
               <div>
-                <label class="mb-1.5 block text-xs font-semibold">
+                <label for="booking-year" class="mb-1.5 block text-xs font-semibold">
                   Rok produkcji
                 </label>
                 <UInput
+                  v-bind="fieldAttrs('year')"
                   v-model.number="year"
                   type="number"
                   placeholder="np. 2014"
-                  :color="shouldShowError('year') ? 'error' : undefined"
+                  :color="errors.year ? 'error' : undefined"
                   class="w-full"
-                  @blur="touched.year = true"
                 />
                 <p
-                  v-if="shouldShowError('year')"
-                  class="mt-1 text-xs font-medium text-red-500"
+                  v-if="errors.year"
+                  id="error-year"
+                  class="mt-1 text-xs font-medium text-error"
                 >
                   {{ errors.year }}
                 </p>
@@ -387,20 +406,21 @@ onMounted(() => {
               </div>
 
               <div class="sm:col-span-2">
-                <label class="mb-1.5 block text-xs font-semibold">
+                <label for="booking-vin" class="mb-1.5 block text-xs font-semibold">
                   Numer VIN (opcjonalnie – przyspiesza wycenę części)
                 </label>
                 <UInput
+                  v-bind="fieldAttrs('vin')"
                   v-model="vin"
                   maxlength="17"
                   placeholder="17 znaków (np. WAUZZZ...)"
-                  :color="shouldShowError('vin') ? 'error' : undefined"
+                  :color="errors.vin ? 'error' : undefined"
                   class="w-full font-mono uppercase"
-                  @blur="touched.vin = true"
                 />
                 <p
-                  v-if="shouldShowError('vin')"
-                  class="mt-1 text-xs font-medium text-red-500"
+                  v-if="errors.vin"
+                  id="error-vin"
+                  class="mt-1 text-xs font-medium text-error"
                 >
                   {{ errors.vin }}
                 </p>
@@ -432,46 +452,52 @@ onMounted(() => {
                     isDayFull
                       ? 'Brak wolnych miejsc'
                       : dropOffInLocker
-                        ? `Wolne miejsca (${effectiveBookingDate}): ${remainingDaily}`
+                        ? `Wolne miejsca (${bookingDate(effectiveBookingDate)}): ${remainingDaily}`
                         : `Wolne miejsca: ${remainingDaily}`
                   }}
                 </UBadge>
               </div>
             </template>
 
+            <p v-if="isRetry && !selectedDate" class="text-muted mb-4 text-sm">
+              Dane z poprzedniego zgłoszenia są już wpisane. Wybierz nowy termin.
+            </p>
             <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
               <div>
-                <label class="mb-1.5 block text-xs font-semibold">
+                <label for="booking-date" class="mb-1.5 block text-xs font-semibold">
                   Planowany dzień dostarczenia auta
-                  <span class="text-primary">*</span>
+                  <span class="text-error">*</span>
                 </label>
                 <UInput
+                  v-bind="fieldAttrs('date')"
                   v-model="selectedDate"
                   type="date"
-                  aria-label="Planowany dzień dostarczenia auta"
                   :min="minDate"
                   variant="none"
                   :ui="{
                     base: 'rounded-lg border border-(--ui-border) bg-(--ui-bg) transition focus:border-primary! focus:ring-1! focus:ring-primary/10!'
                   }"
                   class="w-full"
-                  @blur="touched.date = true"
                 />
                 <p
-                  v-if="shouldShowError('date')"
-                  class="mt-1.5 text-xs font-medium text-red-500"
+                  v-if="errors.date"
+                  id="error-date"
+                  class="mt-1.5 text-xs font-medium text-error"
                 >
                   {{ errors.date }}
                 </p>
                 <p
-                  v-else-if="isWeekend"
+                  v-else-if="dropOffInLocker"
                   class="mt-1.5 text-xs text-(--ui-text-muted)"
                 >
-                  W weekendy warsztat jest zamknięty — auto możesz zostawić na
-                  placu, a kluczyki wrzucić do skrytki przy biurze (przyjęcie w
-                  poniedziałek
-                  <strong>{{ effectiveBookingDate }}</strong>, w pierwszym
-                  wolnym terminie).
+                  <template v-if="isWeekend">
+                    W weekend warsztat jest zamknięty. Auto możesz zostawić na
+                    placu, a kluczyki wrzucić do skrytki przy biurze.
+                  </template>
+                  <template v-else-if="selectedTime && !isDayFull && !loadingSlots">
+                    Planowane przyjęcie auta do serwisu
+                    <strong>{{ bookingDate(effectiveBookingDate) }}, godz. {{ selectedTime }}</strong>.
+                  </template>
                 </p>
                 <p v-else class="mt-1.5 text-[11px] text-(--ui-text-muted)">
                   Przyjęcie auta i krótkie omówienie usterki z doradcą trwa ok.
@@ -486,10 +512,13 @@ onMounted(() => {
                       ? 'Forma dostarczenia w weekend'
                       : 'Godzina przyjazdu'
                   }}
-                  <span class="text-primary">*</span>
+                  <span class="text-error">*</span>
                 </label>
 
-                <p v-if="loadingSlots" role="status">Sprawdzam dostępność…</p>
+                <p v-if="!selectedDate" class="text-muted text-sm">
+                  Wybierz dzień, aby zobaczyć wolne godziny.
+                </p>
+                <p v-else-if="loadingSlots" role="status">Sprawdzam dostępność…</p>
                 <div v-else-if="availabilityError" role="alert">
                   Nie udało się sprawdzić dostępności.
                   <UButton type="button" @click="retryAvailability"
@@ -497,8 +526,15 @@ onMounted(() => {
                   >
                 </div>
 
-                <div v-else-if="selectedDate" class="space-y-3">
-                  <div class="grid grid-cols-3 gap-2">
+                <div
+                  v-else-if="selectedDate"
+                  v-bind="fieldAttrs('time')"
+                  role="group"
+                  aria-label="Godzina przyjazdu lub skrytka"
+                  tabindex="-1"
+                  class="space-y-3"
+                >
+                  <div v-if="!isWeekend" class="grid grid-cols-3 gap-2">
                     <button
                       v-for="slot in availableSlots"
                       :key="slot"
@@ -531,9 +567,11 @@ onMounted(() => {
                   >
                     <UIcon name="i-lucide-key-round" class="h-4 w-4 shrink-0" />
                     <span v-if="isWeekend">
-                      Skrytka na kluczyki przy biurze (przyjęcie w poniedziałek
-                      {{ effectiveBookingDate }} o
-                      {{ selectedTime || firstFreeSlot }})
+                      Skrytka na kluczyki przy biurze
+                      <template v-if="selectedTime || firstFreeSlot">
+                        (przyjęcie {{ bookingDate(effectiveBookingDate) }},
+                        godz. {{ selectedTime || firstFreeSlot }})
+                      </template>
                     </span>
                     <span v-else>
                       Zostawię auto poza godzinami pracy, a kluczyki wrzucę do
@@ -546,8 +584,9 @@ onMounted(() => {
                   </p>
 
                   <p
-                    v-if="shouldShowError('time')"
-                    class="text-xs font-medium text-red-500"
+                    v-if="errors.time"
+                    id="error-time"
+                    class="text-xs font-medium text-error"
                   >
                     {{ errors.time }}
                   </p>
@@ -571,61 +610,64 @@ onMounted(() => {
 
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div>
-                <label class="mb-1.5 block text-xs font-semibold">
-                  Imię i nazwisko <span class="text-primary">*</span>
+                <label for="booking-guestName" class="mb-1.5 block text-xs font-semibold">
+                  Imię i nazwisko <span class="text-error">*</span>
                 </label>
                 <UInput
+                  v-bind="fieldAttrs('guestName')"
                   v-model="guestName"
                   :readonly="!!profile || profilePending"
                   placeholder="Jan Kowalski"
-                  :color="shouldShowError('guestName') ? 'error' : undefined"
+                  :color="errors.guestName ? 'error' : undefined"
                   class="w-full"
-                  @blur="touched.guestName = true"
                 />
                 <p
-                  v-if="shouldShowError('guestName')"
-                  class="mt-1 text-xs font-medium text-red-500"
+                  v-if="errors.guestName"
+                  id="error-guestName"
+                  class="mt-1 text-xs font-medium text-error"
                 >
                   {{ errors.guestName }}
                 </p>
               </div>
 
               <div>
-                <label class="mb-1.5 block text-xs font-semibold">
-                  Telefon kontaktowy <span class="text-primary">*</span>
+                <label for="booking-contactPhone" class="mb-1.5 block text-xs font-semibold">
+                  Telefon kontaktowy <span class="text-error">*</span>
                 </label>
                 <UInput
+                  v-bind="fieldAttrs('contactPhone')"
                   v-model="contactPhone"
                   type="tel"
                   placeholder="500 600 700"
-                  :color="shouldShowError('contactPhone') ? 'error' : undefined"
+                  :color="errors.contactPhone ? 'error' : undefined"
                   class="w-full"
-                  @blur="touched.contactPhone = true"
                 />
                 <p
-                  v-if="shouldShowError('contactPhone')"
-                  class="mt-1 text-xs font-medium text-red-500"
+                  v-if="errors.contactPhone"
+                  id="error-contactPhone"
+                  class="mt-1 text-xs font-medium text-error"
                 >
                   {{ errors.contactPhone }}
                 </p>
               </div>
 
               <div>
-                <label class="mb-1.5 block text-xs font-semibold">
+                <label for="booking-guestEmail" class="mb-1.5 block text-xs font-semibold">
                   Adres e-mail
                 </label>
                 <UInput
+                  v-bind="fieldAttrs('guestEmail')"
                   v-model="guestEmail"
                   :readonly="!!profile || profilePending"
                   type="email"
                   placeholder="jan@example.pl"
-                  :color="shouldShowError('guestEmail') ? 'error' : undefined"
+                  :color="errors.guestEmail ? 'error' : undefined"
                   class="w-full"
-                  @blur="touched.guestEmail = true"
                 />
                 <p
-                  v-if="shouldShowError('guestEmail')"
-                  class="mt-1 text-xs font-medium text-red-500"
+                  v-if="errors.guestEmail"
+                  id="error-guestEmail"
+                  class="mt-1 text-xs font-medium text-error"
                 >
                   {{ errors.guestEmail }}
                 </p>
@@ -689,37 +731,34 @@ onMounted(() => {
 
                 <USeparator />
 
-                <div>
-                  <p
-                    class="text-xs font-semibold text-(--ui-text-muted) uppercase"
-                  >
-                    Termin
-                  </p>
-                  <p class="mt-1 font-semibold">
-                    <template v-if="selectedDate && selectedTime && !isDayFull">
-                      <span v-if="dropOffInLocker">
-                        Skrytka: {{ selectedDate }} (przyjęcie:
-                        {{ effectiveBookingDate }}, {{ selectedTime }})
-                      </span>
-                      <span v-else>
-                        {{ selectedDate }}, godz. {{ selectedTime }}
-                      </span>
-                    </template>
-                    <template v-else> Wybierz datę i godzinę </template>
-                  </p>
-                </div>
+                <BookingTerm
+                  :drop-off-date="dropOffInLocker ? selectedDate : undefined"
+                  :preferred-date="
+                    selectedDate && selectedTime && !isDayFull && !loadingSlots
+                      ? `${effectiveBookingDate}T${selectedTime}`
+                      : undefined
+                  "
+                />
 
                 <!-- Lista brakujących pól widoczna w podsumowaniu -->
                 <div
-                  v-if="!isFormValid"
-                  class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300"
+                  v-if="attempted && invalidFields.length"
+                  role="alert"
+                  class="rounded-lg bg-error/10 p-3 text-xs text-error ring ring-inset ring-error/25"
                 >
                   <p class="mb-1 font-semibold">
                     Aby wysłać formularz, uzupełnij:
                   </p>
                   <ul class="list-disc space-y-0.5 pl-4">
-                    <li v-for="msg in validationMessages" :key="msg">
-                      {{ msg }}
+                    <li v-for="field in invalidFields" :key="field">
+                      <button
+                        type="button"
+                        class="cursor-pointer py-0.5 text-left underline-offset-2 hover:underline focus-visible:underline"
+                        :aria-controls="`booking-${field}`"
+                        @click="focusField(field)"
+                      >
+                        {{ errors[field] }}
+                      </button>
                     </li>
                   </ul>
                 </div>
@@ -745,7 +784,7 @@ onMounted(() => {
                   block
                   size="lg"
                   color="primary"
-                  icon="i-lucide-calendar-check"
+                  icon="i-lucide-send"
                   :loading="isSubmitting"
                   :disabled="
                     loadingSlots ||
@@ -755,13 +794,14 @@ onMounted(() => {
                     !!profileError
                   "
                   class="cursor-pointer font-semibold text-(--ui-text-inverted)"
-                  @click="submitBooking"
+                  @click="handleSubmit"
                 >
-                  Potwierdź rezerwację
+                  Wyślij zgłoszenie
                 </UButton>
 
                 <p class="text-center text-[11px] text-(--ui-text-muted)">
-                  Płatność dopiero po wykonaniu usługi i akceptacji kosztorysu.
+                  Termin wymaga potwierdzenia przez warsztat. Płatność po
+                  akceptacji kosztorysu i wykonaniu usługi.
                 </p>
               </div>
             </UCard>

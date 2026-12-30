@@ -29,15 +29,16 @@ W katalogu `tests/frontend` uruchom jedno z poleceń.
 | `pnpm run record`    | Otwiera formularz z symulowanym API i zatrzymuje test w Inspectorze |
 | `pnpm run report`    | Ostatni lokalny raport HTML                                         |
 
-Formularz otworzy się automatycznie z dziewięcioma kategoriami i dopasuje się do rozmiaru okna Chromium. W Inspectorze włącz **Record**, wykonaj kroki w otwartym oknie i dodaj sprawdzenia widoczności lub wartości. Po potwierdzeniu wizyty odśwież formularz. Zarezerwuj 08:00 drugi raz i po ponownym odświeżeniu sprawdź, czy przycisk jest nieaktywny. Zakończ przez **Resume**. Nowa sesja zaczyna z pustym kalendarzem.
+Formularz otworzy się automatycznie z dziewięcioma kategoriami i dopasuje się do rozmiaru okna Chromium. W Inspectorze włącz **Record**, wykonaj kroki w otwartym oknie i dodaj sprawdzenia widoczności lub wartości. Po wysłaniu zgłoszenia pojawi się strona statusu. Kliknij **Umów wizytę** w nagłówku, zarezerwuj 08:00 drugi raz i po kolejnym otwarciu formularza sprawdź, czy ta godzina jest nieaktywna. Zakończ przez **Resume**. Nowa sesja zaczyna z pustym kalendarzem.
 
 ### Testowanie kont i decyzji warsztatu
 
 1. W Chromium uruchomionym przez `pnpm run record` wybierz **Strefa Klienta → Załóż konto**. Użyj fikcyjnych danych, wpisz dwukrotnie hasło testowe i kliknij **Wyślij kod**. Sześć cyfr pojawi się w terminalu z `pnpm run record` w wierszu „Testowa skrzynka GearFlow”. Wpisz je w formularzu i wybierz **Potwierdź i utwórz konto**. Playwright nie wysyła wiadomości przez SMTP. Prawdziwy backend wymaga [konfiguracji poczty](../workshop-backend/Registration.md).
 2. Na stronie konta w sekcji **Moje pojazdy** kliknij **Dodaj pojazd**. Po wpisaniu danych wybierz **Zapisz pojazd**. Ten sam formularz działa poza Playwrightem. Możesz też zapisać nowe auto automatycznie przy rezerwacji.
-3. Kliknij kartę auta, wybierz usługi i termin, a następnie wyślij zgłoszenie. Każda wizyta ma osobny link. Otwórz go w tym samym testowym Chromium albo kliknij rezerwację w panelu.
+3. Kliknij kartę auta, wybierz usługi i termin, a następnie wyślij zgłoszenie. Po przekierowaniu na stronę statusu wybierz **Kopiuj link**. Po ponownym otwarciu tego adresu w tym samym Chromium zobaczysz status i szczegóły bez komunikatu o wysłaniu.
 4. Na stronie statusu kliknij **Symulacja → Potwierdź wizytę** lub wpisz powód i kliknij **Odrzuć**. Odrzucenie zwalnia miejsce. Wróć do panelu, by sprawdzić historię. Potwierdzenie wizyty nie zakłada zlecenia serwisowego.
-5. Wyloguj się i załóż drugie konto lub zaloguj się ponownie. Konta mają osobne pojazdy i rezerwacje, a kalendarz warsztatu jest wspólny. Odświeżenie strony zachowuje dane. **Resume** kończy sesję i usuwa jej dane z pamięci.
+5. Po potwierdzeniu wizyty wybierz **Symulacja → Przyjmij pojazd**. Ten sam link pokaże **Status naprawy**. W oknie **Symulacja** wybierz etap i kliknij **Zmień status naprawy**. Czas przyjęcia jest pobierany z zegara symulacji tylko przy przyjęciu pojazdu.
+6. Wyloguj się i załóż drugie konto lub zaloguj się ponownie. Konta mają osobne pojazdy i rezerwacje, a kalendarz warsztatu jest wspólny. Odświeżenie strony zachowuje dane. **Resume** kończy sesję i usuwa jej dane z pamięci.
 
 Do ręcznego sprawdzania funkcji nie trzeba włączać **Record**. Podczas nagrywania wpisane dane mogą trafić do wygenerowanego kodu.
 
@@ -64,6 +65,7 @@ test("Piątek ma pięć wolnych miejsc", async ({ page }) => {
 | Chromium      | Konflikt 409                                  | Aktualizacja dostępności bez powtórzenia POST                    |
 | Chromium      | Zmiana daty podczas pobierania                | Anulowanie poprzedniego odczytu i wyczyszczenie godziny          |
 | C#            | Anulowanie rezerwacji                         | Zwolnienie godziny                                               |
+| C#            | Powiadomienia po zapisie                      | Ten sam link w SMS-ie i e-mailu w kolejce testowej, bez wysyłki    |
 | C#            | Bezpośrednie przyjęcie w sobotę lub niedzielę | Odrzucenie bez zapisu pojazdu ani wizyty                         |
 
 [Fixture Playwright](frontend/booking.ts) ustawia zegar na czwartek 3 stycznia 2030. Pierwszą datą jest piątek 4 stycznia. W lokalnym Nuxt nagłówek `x-booking-client-only` pomija serwerowy odczyt godzin. Playwright przechwytuje zapytanie po stronie klienta. Kalendarz istnieje w pamięci tylko w obrębie testu. Przechwytujemy kategorie, dostępność i zapis. Pozostałe żądania poza odczytami lokalnego frontendu są blokowane.

@@ -1,6 +1,7 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import { Session } from "./session";
 import { simulationControls } from "./simulationControls";
+import { repairStates } from "../../workshop-frontend/app/utils/bookingStatus";
 
 export { expect };
 export const friday = "2030-01-04";
@@ -34,6 +35,8 @@ class Calendar {
   posts: string[] = [];
   private session = new Session();
   beforeRead = async (_date: string) => {};
+  beforeStatus = async () => {};
+  beforeDetails = async () => {};
 
   availability(date: string) {
     const slots = [
@@ -59,7 +62,9 @@ class Calendar {
   }
 
   async attach(page: Page, controls: boolean) {
-    if (controls) await page.context().addInitScript(simulationControls);
+    const retryCookie = (token: string) =>
+      "gearflow-retry-" + token.replaceAll("-", "").slice(0, 12);
+    if (controls) await page.context().addInitScript(simulationControls, repairStates);
     await page.context().route("**/*", async (route) => {
       const request = route.request();
       const url = new URL(request.url());
@@ -109,8 +114,24 @@ class Calendar {
         return route.fulfill({ json });
       }
       if (path === "/api/Bookings/status" && method === "POST") {
+        await this.beforeStatus();
         const json = this.session.status(request.postDataJSON().token);
         return json ? route.fulfill({ json }) : route.fulfill({ status: 404 });
+      }
+      if (method === "POST" && ["/api/Bookings/retry", "/api/Bookings/details"].includes(path)) {
+        if (path === "/api/Bookings/details") await this.beforeDetails();
+        const { token, phone } = request.postDataJSON();
+        const cookies = await page.context().cookies(request.url());
+        const sameBrowser = cookies.some((c) => c.name === retryCookie(token));
+        const forRetry = path.endsWith("/retry");
+        const result = this.session.bookingData(token, phone, sameBrowser, forRetry);
+        if (typeof result === "number") return route.fulfill({ status: result });
+        if (forRetry) return route.fulfill({ json: result });
+        const { vehicle, categoryIds, guestName, guestEmail, contactPhone, faultDescription } = result;
+        const services = serviceCategories.filter(c => categoryIds.includes(c.id)).map(c => c.name);
+        return route.fulfill({ json: {
+          vehicle, services, name: guestName, email: guestEmail, contactPhone, faultDescription,
+        } });
       }
       if (method === "POST" && path === "/api/Client/vehicles") {
         if (
@@ -132,8 +153,15 @@ class Calendar {
         url.origin === "http://localhost:3000" &&
         path === "/api/simulation/decision"
       ) {
-        const { token, status, reason } = request.postDataJSON();
+        const { token, status, reason, stage, now } = request.postDataJSON();
         const previous = this.session.status(token);
+        if (status === "Read")
+          return previous ? route.fulfill({ json: previous }) : fail(404, "Brak rezerwacji.");
+        if (status === "Repair") {
+          if (!Object.hasOwn(repairStates, stage)) return fail(400, "Nieznany etap naprawy.");
+          const error = this.session.repair(token, stage, now);
+          return error ? fail(400, error) : route.fulfill({ status: 204 });
+        }
         if (
           previous?.status === "Rejected" &&
           status === "Confirmed" &&
@@ -168,6 +196,16 @@ class Calendar {
           return fail(409, "Termin już zajęty");
         const json = this.session.book(data);
         if (!json) return fail(400, "Sprawdź dane i właściciela pojazdu.");
+        if (!this.session.profile()) {
+          await page.context().addCookies([{
+            name: retryCookie(json.trackingToken),
+            value: "simulated",
+            domain: url.hostname,
+            path: "/api/Bookings",
+            httpOnly: true,
+            sameSite: "Strict",
+          }]);
+        }
         return route.fulfill({ json });
       }
       if (

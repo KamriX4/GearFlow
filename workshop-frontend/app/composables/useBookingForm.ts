@@ -6,6 +6,16 @@ interface Availability {
   fullSlots: string[]
 }
 
+interface RetryForm {
+  vehicleId: number | null
+  vehicle: Omit<ClientVehicle, 'id'>
+  categoryIds: number[]
+  faultDescription: string
+  contactPhone: string
+  guestName: string | null
+  guestEmail: string | null
+}
+
 function tomorrow() {
   const today = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Europe/Warsaw'
@@ -15,10 +25,22 @@ function tomorrow() {
   return date.toISOString().slice(0, 10)
 }
 
+// Tylko na czas przejścia z formularza na stronę statusu.
+export function useNewBookingToken() {
+  return useState<string | null>('new-booking-token', () => null)
+}
+
 export function useBookingForm() {
   const route = useRoute()
   const config = useRuntimeConfig()
   const api = useClientApi()
+  const isRetry = route.query.ponow === '1'
+  const retryReady = ref(!isRetry)
+  const retryPhone = ref('')
+  const retryPhoneError = ref(false)
+  const retryProblem = ref<'phone' | 'account' | 'unavailable' | 'failed'>()
+  const retryBusy = ref(false)
+  const retryVehicleId = ref<number | null>(null)
   const { allServiceCategories, pending: categoriesPending } =
     useServiceCategories()
 
@@ -45,7 +67,7 @@ export function useBookingForm() {
   )
   const defaultDate = tomorrow()
   const minDate = ref(initial.value?.date ?? defaultDate)
-  const selectedDate = ref(initial.value?.date ?? defaultDate)
+  const selectedDate = ref(isRetry ? '' : initial.value?.date ?? defaultDate)
   const selectedTime = ref('')
   const dropOffInLocker = ref(false)
   const pendingSlot = ref('')
@@ -67,7 +89,7 @@ export function useBookingForm() {
     ].join('-')
   }
   const fullSlots = ref<string[]>([])
-  const loadingSlots = ref(true)
+  const loadingSlots = ref(!isRetry)
 
   // Dane kontaktowe
   const guestName = ref('')
@@ -75,34 +97,64 @@ export function useBookingForm() {
   const guestEmail = ref('')
 
   // Walidacja i wysyłka
-  const touched = reactive({
-    categories: false,
-    faultDescription: false,
-    brand: false,
-    model: false,
-    year: false,
-    vin: false,
-    date: false,
-    time: false,
-    guestName: false,
-    contactPhone: false,
-    guestEmail: false
-  })
-  const showAllErrors = ref(false)
   const isSubmitting = ref(false)
   const submitError = ref<string | null>(null)
-  const createdBooking = ref<{
-    trackingToken: string
-    preferredDate: string
-  } | null>(null)
   const profile = ref<ClientProfile>()
   const profilePending = ref(true)
   const profileError = ref('')
   const savedVehicle = computed(() =>
     profile.value?.vehicles.find(
-      (vehicle) => String(vehicle.id) === route.query.pojazd
+      (vehicle) => isRetry
+        ? vehicle.id === retryVehicleId.value
+        : String(vehicle.id) === route.query.pojazd
     )
   )
+
+  function fillVehicle(vehicle: RetryForm['vehicle']) {
+    brand.value = vehicle.brand
+    model.value = vehicle.model
+    year.value = vehicle.year ?? undefined
+    fuelType.value = vehicle.fuelType ?? undefined
+    transmissionType.value = vehicle.transmissionType ?? undefined
+    licensePlate.value = vehicle.licensePlate === 'BRAK' ? '' : vehicle.licensePlate
+    vin.value = vehicle.vin ?? ''
+  }
+
+  async function restoreBooking() {
+    if (retryBusy.value) return
+    retryBusy.value = true
+    try {
+      const data = await api<RetryForm>('/Bookings/retry', {
+        method: 'POST',
+        body: { token: route.hash.slice(1), phone: retryPhone.value || null }
+      })
+      retryVehicleId.value = data.vehicleId
+      if (data.vehicleId && !savedVehicle.value) {
+        retryProblem.value = 'account'
+        return
+      }
+      fillVehicle(savedVehicle.value ?? data.vehicle)
+      selectedCategoryIds.value = data.categoryIds
+      // Dopisek o skrytce dotyczy tylko poprzedniego terminu.
+      faultDescription.value = splitBookingDescription(data.faultDescription).description
+      contactPhone.value = data.contactPhone
+      if (!profile.value) {
+        guestName.value = data.guestName ?? ''
+        guestEmail.value = data.guestEmail ?? ''
+      }
+      retryReady.value = true
+    } catch (error) {
+      const status = (error as { status?: number }).status
+      if (status === 403) {
+        retryProblem.value = 'phone'
+        retryPhoneError.value = Boolean(retryPhone.value)
+      } else if (status === 401) retryProblem.value = 'account'
+      else if (status === 400 || status === 404) retryProblem.value = 'unavailable'
+      else retryProblem.value = 'failed'
+    } finally {
+      retryBusy.value = false
+    }
+  }
 
   onMounted(async () => {
     try {
@@ -112,20 +164,12 @@ export function useBookingForm() {
       guestEmail.value = client.email
       contactPhone.value ||= client.phone
       const vehicle = savedVehicle.value
-      if (vehicle) {
-        brand.value = vehicle.brand
-        model.value = vehicle.model
-        year.value = vehicle.year ?? undefined
-        fuelType.value = vehicle.fuelType ?? undefined
-        transmissionType.value = vehicle.transmissionType ?? undefined
-        licensePlate.value =
-          vehicle.licensePlate === 'BRAK' ? '' : vehicle.licensePlate
-        vin.value = vehicle.vin ?? ''
-      } else if (route.query.pojazd) {
+      if (vehicle) fillVehicle(vehicle)
+      else if (!isRetry && route.query.pojazd) {
         profileError.value = 'Ten pojazd nie jest dostępny na Twoim koncie.'
       }
     } catch (error) {
-      if (route.query.pojazd) {
+      if (!isRetry && route.query.pojazd) {
         profileError.value =
           'Nie udało się wczytać pojazdu. Sprawdź, czy jesteś zalogowany.'
       } else if ((error as { status?: number }).status !== 401) {
@@ -134,6 +178,7 @@ export function useBookingForm() {
     } finally {
       profilePending.value = false
     }
+    if (isRetry) await restoreBooking()
   })
 
   // --- LOGIKA WEEKENDU, SKRYTKI I DATY DOCELOWEJ ---
@@ -202,6 +247,7 @@ export function useBookingForm() {
     (cats) => {
       const slugFromQuery = route.query.kategoria as string | undefined
       if (
+        !isRetry &&
         slugFromQuery &&
         cats.length &&
         selectedCategoryIds.value.length === 0
@@ -226,7 +272,7 @@ export function useBookingForm() {
   if (import.meta.server) {
     const clientOnly =
       import.meta.dev && useRequestHeader('x-booking-client-only') === '1'
-    if (!clientOnly) {
+    if (!clientOnly && !isRetry) {
       onServerPrefetch(async () => {
         const date = tomorrow()
         selectedDate.value = date
@@ -241,19 +287,20 @@ export function useBookingForm() {
         }
       })
     }
-  } else if (initial.value) {
+  } else if (!isRetry && initial.value) {
     applySlots(initial.value.slots)
   }
 
   onMounted(() => {
     const date = tomorrow()
     minDate.value = date
+    initial.value = null
+    if (isRetry) return
     if (selectedDate.value !== date) {
       selectedDate.value = date
     } else {
       retryAvailability()
     }
-    initial.value = null
   })
 
   // Pobieranie dostępności dla docelowego dnia przyjęcia (effectiveBookingDate)
@@ -300,6 +347,11 @@ export function useBookingForm() {
     const cleanPhone = contactPhone.value.replace(/[\s\-+()]/g, '')
     const cleanVin = vin.value.trim()
     const cleanEmail = guestEmail.value.trim()
+    const canChooseTime =
+      selectedDate.value &&
+      !loadingSlots.value &&
+      !availabilityError.value &&
+      !isDayFull.value
 
     return {
       categories:
@@ -327,14 +379,15 @@ export function useBookingForm() {
         ? 'Wybierz datę wizyty.'
         : isDayFull.value
           ? dropOffInLocker.value
-            ? `Najbliższy dzień roboczy (${effectiveBookingDate.value}) osiągnął już limit przyjęć. Wybierz inny termin.`
+            ? `Najbliższy dzień roboczy (${bookingDate(effectiveBookingDate.value)}) osiągnął już limit przyjęć. Wybierz inny termin.`
             : 'Wybrany dzień osiągnął już limit przyjęć. Wybierz inną datę.'
           : '',
-      time: !selectedTime.value
-        ? dropOffInLocker.value
-          ? `Brak wolnych miejsc w skrytce na ${effectiveBookingDate.value}.`
-          : 'Wybierz godzinę przyjęcia pojazdu lub skrytkę.'
-        : '',
+      time:
+        canChooseTime && !selectedTime.value
+          ? dropOffInLocker.value
+            ? `Brak wolnych miejsc w skrytce na ${bookingDate(effectiveBookingDate.value)}.`
+            : 'Wybierz godzinę przyjęcia pojazdu lub skrytkę.'
+          : '',
       guestName:
         guestName.value.trim().length < 2 ? 'Podaj imię i nazwisko.' : '',
       contactPhone:
@@ -348,8 +401,11 @@ export function useBookingForm() {
     }
   })
 
-  const validationMessages = computed(() =>
-    Object.values(errors.value).filter((msg) => msg !== '')
+  type BookingField = keyof typeof errors.value
+  const invalidFields = computed(() =>
+    (Object.keys(errors.value) as BookingField[]).filter(
+      (field) => errors.value[field]
+    )
   )
 
   const isFormValid = computed(
@@ -359,17 +415,10 @@ export function useBookingForm() {
       !loadingSlots.value &&
       !availabilityError.value &&
       !fullSlots.value.includes(selectedTime.value) &&
-      validationMessages.value.length === 0
+      invalidFields.value.length === 0
   )
 
-  function shouldShowError(field: keyof typeof touched): boolean {
-    return Boolean(
-      (touched[field] || showAllErrors.value) && errors.value[field]
-    )
-  }
-
   function toggleCategory(id: number) {
-    touched.categories = true
     const idx = selectedCategoryIds.value.indexOf(id)
     if (idx === -1) {
       selectedCategoryIds.value.push(id)
@@ -389,7 +438,6 @@ export function useBookingForm() {
       return
 
     submitError.value = null
-    touched.time = true
 
     if (!dropOffInLocker.value && selectedTime.value === slot) {
       selectedTime.value = ''
@@ -406,7 +454,6 @@ export function useBookingForm() {
   }
 
   function toggleLocker() {
-    touched.time = true
     submitError.value = null
     pendingSlot.value = ''
 
@@ -428,7 +475,6 @@ export function useBookingForm() {
 
   // --- WYSYŁKA ---
   async function submitBooking() {
-    showAllErrors.value = true
     if (!isFormValid.value || isSubmitting.value) return
 
     submitError.value = null
@@ -443,32 +489,29 @@ export function useBookingForm() {
         finalDescription = `${lockerNote}\n${finalDescription}`
       }
 
-      const res = await api<{ trackingToken: string; preferredDate: string }>(
-        '/Bookings',
-        {
-          method: 'POST',
-          body: {
-            vehicleId: savedVehicle.value?.id ?? null,
-            brand: brand.value.trim(),
-            model: model.value.trim(),
-            year: year.value ? Number(year.value) : null,
-            fuelType: fuelType.value ?? null,
-            transmissionType: transmissionType.value ?? null,
-            licensePlate: licensePlate.value.trim().toUpperCase() || null,
-            vin: vin.value.trim().toUpperCase() || null,
-            preferredDate: preferredDateTime,
-            faultDescription: finalDescription,
-            contactPhone: contactPhone.value.trim(),
-            guestName: profile.value ? null : guestName.value.trim(),
-            guestEmail: profile.value ? null : guestEmail.value.trim() || null,
-            categoryIds: selectedCategoryIds.value
-          }
+      const { trackingToken } = await api<{ trackingToken: string }>('/Bookings', {
+        method: 'POST',
+        body: {
+          vehicleId: savedVehicle.value?.id ?? null,
+          brand: brand.value.trim(),
+          model: model.value.trim(),
+          year: year.value ? Number(year.value) : null,
+          fuelType: fuelType.value ?? null,
+          transmissionType: transmissionType.value ?? null,
+          licensePlate: licensePlate.value.trim().toUpperCase() || null,
+          vin: vin.value.trim().toUpperCase() || null,
+          preferredDate: preferredDateTime,
+          faultDescription: finalDescription,
+          contactPhone: contactPhone.value.trim(),
+          guestName: profile.value ? null : guestName.value.trim(),
+          guestEmail: profile.value ? null : guestEmail.value.trim() || null,
+          categoryIds: selectedCategoryIds.value
         }
-      )
+      })
 
-      createdBooking.value = res
-      window.scrollTo(0, 0)
+      return trackingToken
     } catch (err: unknown) {
+      isSubmitting.value = false
       const fetchErr = err as { status?: number; data?: { message?: string } }
       if (fetchErr.status === 409) retryAvailability()
       if (fetchErr.status === 401) {
@@ -478,12 +521,17 @@ export function useBookingForm() {
       submitError.value =
         fetchErr?.data?.message ||
         'Nie udało się zapisać rezerwacji. Sprawdź dane i spróbuj ponownie.'
-    } finally {
-      isSubmitting.value = false
     }
   }
 
   return {
+    isRetry,
+    retryReady,
+    retryPhone,
+    retryPhoneError,
+    retryProblem,
+    retryBusy,
+    restoreBooking,
     profile,
     savedVehicle,
     profilePending,
@@ -519,17 +567,13 @@ export function useBookingForm() {
     guestName,
     contactPhone,
     guestEmail,
-    touched,
     errors,
-    validationMessages,
-    isFormValid,
-    shouldShowError,
+    invalidFields,
     toggleCategory,
     selectSlot,
     toggleLocker,
     isSubmitting,
     submitError,
-    createdBooking,
     submitBooking,
     firstFreeSlot
   }

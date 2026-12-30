@@ -25,7 +25,13 @@ type Booking = {
   vehicle: ClientVehicle;
   preferredDate: string;
   status: "Pending" | "Confirmed" | "Rejected";
+  repair?: { status: string; receivedAt: string };
   rejectionReason: string | null;
+  faultDescription: string;
+  categoryIds: number[];
+  contactPhone: string;
+  guestName: string | null;
+  guestEmail: string | null;
 };
 
 type VehicleInput = Partial<Omit<ClientVehicle, "id">>;
@@ -133,17 +139,24 @@ export class Session {
   history() {
     if (!this.current) return;
     const ownerId = this.current.id;
-    const bookings = [...this.bookings.values()]
+    const visits = [...this.bookings.values()]
       .filter((booking) => booking.ownerId === ownerId)
-      .reverse()
-      .map(({ trackingToken, vehicle, preferredDate, status }) => ({
-        trackingToken,
-        preferredDate,
-        status,
-        brand: vehicle.brand,
-        model: vehicle.model,
-      }));
-    return { bookings, orders: [] };
+      .reverse();
+    const bookings = visits.map(({ trackingToken, vehicle, preferredDate, status }) => ({
+      trackingToken,
+      preferredDate,
+      status,
+      brand: vehicle.brand,
+      model: vehicle.model,
+    }));
+    const orders = visits.flatMap(({ repair, vehicle, trackingToken }) => repair ? [{
+      orderNumber: "TEST/" + trackingToken.slice(0, 8),
+      status: repair.status,
+      createdAt: repair.receivedAt,
+      brand: vehicle.brand,
+      model: vehicle.model,
+    }] : []);
+    return { bookings, orders };
   }
 
   private vehicle(data: VehicleInput): ClientVehicle | undefined {
@@ -172,6 +185,10 @@ export class Session {
       vehicleId: number | null;
       preferredDate: string;
       guestName: string | null;
+      guestEmail: string | null;
+      faultDescription: string;
+      contactPhone: string;
+      categoryIds: number[];
     },
   ) {
     if (!this.current && !data.guestName?.trim()) return;
@@ -185,6 +202,11 @@ export class Session {
       trackingToken,
       ownerId: this.current?.id,
       vehicle,
+      guestName: data.guestName,
+      guestEmail: data.guestEmail,
+      contactPhone: data.contactPhone,
+      categoryIds: data.categoryIds,
+      faultDescription: data.faultDescription,
       preferredDate: data.preferredDate,
       status: "Pending",
       rejectionReason: null,
@@ -199,8 +221,37 @@ export class Session {
   status(token: string) {
     const booking = this.bookings.get(token);
     if (!booking) return;
-    const { preferredDate, status, rejectionReason } = booking;
-    return { preferredDate, status, rejectionReason };
+    const { preferredDate, status, rejectionReason, repair } = booking;
+    return { preferredDate, status, rejectionReason, repair };
+  }
+
+  repair(token: string, stage: string, now: string) {
+    const booking = this.bookings.get(token);
+    if (booking?.status !== "Confirmed") return "Najpierw potwierdź wizytę.";
+    if (!booking.repair && stage !== "Received") return "Najpierw przyjmij pojazd.";
+    booking.repair = { status: stage, receivedAt: booking.repair?.receivedAt ?? now };
+  }
+
+  bookingData(token: string, phone: string | null, sameBrowser: boolean, forRetry: boolean) {
+    const b = this.bookings.get(token);
+    if (!b || (forRetry && b.status !== "Rejected")) return 404;
+    if (b.ownerId && b.ownerId !== this.current?.id) return 401;
+    if (!b.ownerId && !sameBrowser) {
+      const digits = phone?.replace(/\D/g, "");
+      if (!digits || digits.length < 9 || digits !== b.contactPhone.replace(/\D/g, ""))
+        return 403;
+    }
+    const { id, ...vehicle } = b.vehicle;
+    const owner = b.ownerId ? this.current : undefined;
+    return {
+      vehicleId: b.ownerId ? id : null,
+      vehicle,
+      categoryIds: b.categoryIds,
+      faultDescription: b.faultDescription,
+      contactPhone: b.contactPhone,
+      guestName: owner && !forRetry ? [owner.firstName, owner.lastName].join(" ") : b.guestName,
+      guestEmail: owner && !forRetry ? owner.email : b.guestEmail,
+    };
   }
 
   occupied(date: string) {
@@ -214,6 +265,7 @@ export class Session {
   decide(token: string, status: string, reason = "") {
     const booking = this.bookings.get(token);
     if (!booking) return "Nie znaleziono rezerwacji w tej sesji.";
+    if (booking.repair) return "Pojazd jest już przyjęty.";
     if (status !== "Confirmed" && status !== "Rejected")
       return "Wybierz decyzję warsztatu.";
     if (status === "Rejected" && (!reason.trim() || reason.length > 500))

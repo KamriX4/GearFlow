@@ -36,6 +36,7 @@
   --ui-bg-elevated: #1e1f20; /* Karty (UCard), modale i inputy */
   --ui-bg-accented: #282a2c; /* Hover na przyciskach i aktywne elementy */
   --ui-border: #2e3033;
+  --ui-border-accented: #3c4043;
   --ui-text: #e3e3e3;
   --ui-text-muted: #c4c7c5;
   --ui-text-inverted: #e3e3e3;
