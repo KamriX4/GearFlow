@@ -19,9 +19,9 @@ const vehicleFields = computed(() => {
 <template>
   <section
     aria-label="Szczegóły zgłoszenia"
-    class="divide-default divide-y text-left text-sm wrap-anywhere"
+    class="divide-default grid divide-y text-left text-sm wrap-anywhere lg:grid-cols-3 lg:divide-x lg:divide-y-0"
   >
-    <div class="pb-5">
+    <div class="min-w-0 pb-5 lg:pr-6 lg:pb-0">
       <h2 class="mb-3 flex items-center gap-2 text-base font-bold">
         <UIcon name="i-lucide-car" class="text-primary size-5" />
         Pojazd
@@ -33,7 +33,7 @@ const vehicleFields = computed(() => {
         </div>
       </dl>
     </div>
-    <div class="space-y-3 py-5">
+    <div class="min-w-0 space-y-3 py-5 lg:px-6 lg:py-0">
       <h2 class="flex items-center gap-2 text-base font-bold">
         <UIcon name="i-lucide-wrench" class="text-primary size-5" />
         Wybrane usługi
@@ -42,7 +42,7 @@ const vehicleFields = computed(() => {
         <li
           v-for="service in details.services"
           :key="service"
-          class="bg-elevated ring-default rounded-md px-2.5 py-1 text-xs font-medium ring ring-inset"
+          class="bg-default ring-default rounded-md px-2.5 py-1 text-xs font-medium ring ring-inset"
         >
           {{ service }}
         </li>
@@ -52,12 +52,12 @@ const vehicleFields = computed(() => {
         <p class="mt-1 whitespace-pre-wrap">{{ details.faultDescription }}</p>
       </div>
     </div>
-    <div class="pt-5">
+    <div class="min-w-0 pt-5 lg:pt-0 lg:pl-6">
       <h2 class="mb-3 flex items-center gap-2 text-base font-bold">
         <UIcon name="i-lucide-user" class="text-primary size-5" />
         Dane kontaktowe
       </h2>
-      <dl class="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+      <dl class="grid gap-x-4 gap-y-3 min-[380px]:grid-cols-2">
         <div v-if="details.name">
           <dt class="text-muted text-xs">Imię i nazwisko</dt>
           <dd class="mt-0.5 font-semibold">{{ details.name }}</dd>
@@ -66,7 +66,7 @@ const vehicleFields = computed(() => {
           <dt class="text-muted text-xs">Telefon</dt>
           <dd class="mt-0.5 font-semibold">{{ details.contactPhone }}</dd>
         </div>
-        <div v-if="details.email" class="sm:col-span-2">
+        <div v-if="details.email" class="min-[380px]:col-span-2">
           <dt class="text-muted text-xs">Adres e-mail</dt>
           <dd class="mt-0.5 font-semibold">{{ details.email }}</dd>
         </div>

@@ -44,7 +44,13 @@ public class UsersController : ControllerBase
             return BadRequest();
         }
 
+        var existing = await _context.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == id);
+        if (existing == null) return NotFound();
+        user.SessionVersion = existing.SessionVersion;
         _context.Entry(user).State = EntityState.Modified;
+        _context.Entry(user).Property(u => u.Avatar).IsModified = false;
+        if (existing.Email != user.Email || existing.PasswordHash != user.PasswordHash || existing.Role != user.Role)
+            user.SessionVersion = Guid.NewGuid();
 
         try
         {

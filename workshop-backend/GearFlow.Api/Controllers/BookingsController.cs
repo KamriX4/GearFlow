@@ -35,6 +35,23 @@ public class BookingsController : ControllerBase
         return await _context.Bookings.ToListAsync();
     }
 
+    [HttpGet("queue"), Authorize(Roles = "Admin,Advisor")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Queue()
+    {
+        var visits = await _context.Bookings.AsNoTracking()
+            .Where(b => (b.Status == "Pending" || b.Status == "Confirmed") && !b.WorkOrders.Any())
+            .OrderBy(b => b.PreferredDate).ThenBy(b => b.Id)
+            .Select(b => new
+            {
+                b.Id, b.Status, b.PreferredDate, b.ContactPhone, b.FaultDescription,
+                b.Vehicle.Brand, b.Vehicle.Model, b.Vehicle.LicensePlate,
+                name = b.Client == null ? b.GuestName : b.Client.FirstName + " " + b.Client.LastName,
+                services = b.Categories.OrderBy(c => c.Id).Select(c => c.Name).ToList()
+            }).ToListAsync();
+        return Ok(visits);
+    }
+
     // GET: api/Bookings/5
     [HttpGet("{id:int}")]
     public async Task<ActionResult<Booking>> GetBooking(int id)
@@ -126,6 +143,9 @@ public class BookingsController : ControllerBase
             .Select(b => new
             {
                 b.ClientId, b.VehicleId, b.Vehicle.OwnerId,
+                b.Status,
+                order = b.WorkOrders.OrderBy(o => o.Id)
+                    .Select(o => new { o.Id, o.OrderNumber, o.ClientId, o.VehicleId }).FirstOrDefault(),
                 b.ContactPhone, b.FaultDescription,
                 name = b.Client == null ? b.GuestName : b.Client.FirstName + " " + b.Client.LastName,
                 email = b.Client == null ? b.GuestEmail : b.Client.Email,
@@ -150,10 +170,14 @@ public class BookingsController : ControllerBase
                 return StatusCode(StatusCodes.Status403Forbidden);
         }
 
+        var linked = booking.Status == "Confirmed" && booking.order?.VehicleId == booking.VehicleId
+            && booking.order.ClientId == booking.ClientId ? booking.order : null;
         if (!forRetry)
             return Ok(new
             {
                 booking.vehicle, booking.FaultDescription, booking.ContactPhone,
+                orderId = booking.ClientId.HasValue ? linked?.Id : null,
+                orderNumber = linked?.OrderNumber,
                 booking.name, booking.email,
                 services = booking.categories.Select(c => c.Name)
             });
@@ -393,10 +417,18 @@ public class BookingsController : ControllerBase
         }
         if (await _context.WorkOrders.AnyAsync(w => w.BookingId == id))
             return Conflict(new { message = "Pojazd jest już przyjęty. Zmień status naprawy." });
+        if (req.ExpectedStatus != null && req.ExpectedStatus != booking.Status)
+            return Conflict(new { message = "Status rezerwacji się zmienił. Odśwież listę." });
 
         if (req.Status == "Rejected" && string.IsNullOrWhiteSpace(req.RejectionReason))
             return BadRequest(new { message = "Podaj powód odrzucenia rezerwacji." });
 
+        if (booking.ClientId is int owner && booking.Status != req.Status)
+            _context.OrderEvents.Add(new OrderEvent
+            {
+                BookingId = booking.Id, ClientId = owner, Kind = "Booking",
+                Text = req.Status, CreatedAt = DateTime.UtcNow
+            });
         booking.Status = req.Status;
         booking.RejectionReason = req.Status == "Rejected" ? req.RejectionReason!.Trim() : null;
         await _context.SaveChangesAsync();
@@ -413,7 +445,8 @@ public class BookingsController : ControllerBase
 
 public record TrackBookingRequest(Guid Token);
 public record RetryBookingRequest(Guid Token, [MaxLength(40)] string? Phone = null);
-public record UpdateBookingStatusRequest([Required] string Status, [MaxLength(500)] string? RejectionReason = null);
+public record UpdateBookingStatusRequest([Required] string Status, [MaxLength(500)] string? RejectionReason = null,
+    string? ExpectedStatus = null);
 public record CreateBookingRequest(
     int? VehicleId,
     string? Brand,

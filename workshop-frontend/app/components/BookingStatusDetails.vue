@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import BookingLoading from '~/components/BookingLoading.vue'
 
-const props = defineProps<{ token: string }>()
-const emit = defineEmits<{ delivery: [date: string | undefined] }>()
+const props = defineProps<{ token: string, repair?: BookingStatus['repair'] }>()
+const emit = defineEmits<{ delivery: [date: string | undefined], stage: [status: string] }>()
 const api = useClientApi()
 const details = ref<BookingDetails>()
 const phone = ref('')
@@ -39,9 +39,12 @@ onMounted(loadDetails)
 
 <template>
   <UCard class="mt-5">
+    <p v-if="details?.orderNumber && !details.orderId" class="mb-4 font-bold">
+      Zlecenie {{ details.orderNumber }}
+    </p>
     <BookingSummary v-if="details" :details="details" />
     <BookingLoading v-else-if="!problem">Wczytuję szczegóły…</BookingLoading>
-    <div v-else class="space-y-3 text-sm">
+    <div v-else class="max-w-lg space-y-3 text-sm">
       <h2 class="text-base font-bold">Szczegóły zgłoszenia</h2>
       <form
         v-if="problem === 'phone'"
@@ -77,4 +80,11 @@ onMounted(loadDetails)
       </template>
     </div>
   </UCard>
+  <OrderWorkspace
+    v-if="details?.orderId"
+    :key="details.orderId"
+    :order-id="details.orderId"
+    :repair="props.repair"
+    @stage="emit('stage', $event)"
+  />
 </template>

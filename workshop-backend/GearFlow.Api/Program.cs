@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
 using System.Text.Json.Serialization;
+using System.Security.Claims;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -74,6 +75,21 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                 if (request.Headers["X-GearFlow"] == "web" && !request.Headers.ContainsKey("Authorization"))
                     context.Token = request.Cookies["gearflow-session"];
                 return Task.CompletedTask;
+            },
+            OnTokenValidated = async context =>
+            {
+                var principal = context.Principal!;
+                if (!int.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var id))
+                {
+                    context.Fail("Brak konta.");
+                    return;
+                }
+                var db = context.HttpContext.RequestServices.GetRequiredService<GearFlowDbContext>();
+                var account = await db.Users.Where(u => u.Id == id)
+                    .Select(u => new { u.Role, u.SessionVersion }).SingleOrDefaultAsync(context.HttpContext.RequestAborted);
+                if (account == null || !principal.IsInRole(account.Role) ||
+                    (principal.FindFirstValue("session_version") ?? "") != (account.SessionVersion?.ToString() ?? ""))
+                    context.Fail("Sesja wygasła.");
             }
         };
         options.TokenValidationParameters = new TokenValidationParameters

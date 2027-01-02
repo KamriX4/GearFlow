@@ -17,11 +17,14 @@
   --color-fire-950: #450c05;
 }
 
+/* Tło strony (bg-page) otacza menu, stopkę, karty i formularze (bg-default). */
 :root {
+  --ui-container: 100%;
   --ui-primary: var(--color-fire-500);
-  --ui-bg: #f6f7f9; /* Główne tło strony (zamiast rażącego #ffffff) */
-  --ui-bg-muted: #edeff3; /* Sekcje wyróżnione (np. "Jak to działa" i stopka) */
-  --ui-bg-elevated: #ffffff; /* Karty (UCard), inputy i modale wybijają się czystą bielą */
+  --gf-page: #f6f7f9;
+  --ui-bg: #ffffff;
+  --ui-bg-muted: #edeff3;
+  --ui-bg-elevated: var(--ui-bg);
   --ui-bg-accented: #e4e7ec; /* Hover na przyciskach i aktywne zakładki */
   --ui-border: #dfe2e8;
   --ui-text: #1f1f1f;
@@ -31,9 +34,10 @@
 
 .dark {
   --ui-primary: var(--color-fire-500);
-  --ui-bg: #131314; /* Główne tło strony (zamiast ostrego #09090b) */
-  --ui-bg-muted: #1b1c1d; /* Delikatnie jaśniejsze sekcje (np. "Jak to działa") */
-  --ui-bg-elevated: #1e1f20; /* Karty (UCard), modale i inputy */
+  --gf-page: #1b1c1d;
+  --ui-bg: #131314;
+  --ui-bg-muted: var(--gf-page);
+  --ui-bg-elevated: #1e1f20;
   --ui-bg-accented: #282a2c; /* Hover na przyciskach i aktywne elementy */
   --ui-border: #2e3033;
   --ui-border-accented: #3c4043;
@@ -42,8 +46,33 @@
   --ui-text-inverted: #e3e3e3;
 }
 
+@utility bg-page {
+  background-color: var(--gf-page);
+}
+
 body {
+  background-color: var(--gf-page);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+@layer base {
+  button:enabled:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  :is(button, a):is(.bg-primary, .hover\:bg-primary:hover):not(:disabled, [aria-disabled="true"]) {
+    --ui-text-inverted: #fff;
+  }
+}
+
+@utility client-action {
+  &:is(button, a) {
+    @apply bg-accented/70 text-default hover:bg-accented;
+  }
+}
+
+@utility site-width {
+  @apply w-full px-4 sm:px-6 lg:px-8;
 }

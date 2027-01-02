@@ -34,9 +34,17 @@ public partial class GearFlowDbContext : DbContext
     public virtual DbSet<Vehicle> Vehicles { get; set; }
 
     public virtual DbSet<WorkOrder> WorkOrders { get; set; }
+    public DbSet<OrderEvent> OrderEvents => Set<OrderEvent>();
+    public DbSet<OrderEstimate> OrderEstimates => Set<OrderEstimate>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<OrderEstimate>().HasOne(e => e.WorkOrder)
+            .WithMany().HasForeignKey(e => e.WorkOrderId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<OrderEvent>().HasOne(e => e.WorkOrder)
+            .WithMany().HasForeignKey(e => e.WorkOrderId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<OrderEvent>().HasOne(e => e.Booking)
+            .WithMany().HasForeignKey(e => e.BookingId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<Booking>(entity =>
         {
             entity.HasKey(e => e.Id).HasName("PK__Bookings__3214EC074DA4E2ED");

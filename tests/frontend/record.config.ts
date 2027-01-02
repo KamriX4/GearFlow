@@ -4,7 +4,7 @@ import config from './playwright.config'
 export default defineConfig(config, {
   testMatch: '**/manual.record.ts',
   reporter: 'list',
-  // Czekamy na Resume w page.pause() dopiero po załadowaniu formularza.
+  // Sesję kończy Resume w Inspectorze.
   timeout: 0,
   use: {
     headless: false,

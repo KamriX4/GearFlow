@@ -22,6 +22,8 @@ export const bookingStates = {
 } as const
 
 export const repairStates = {
+  EstimateAccepted: { label: 'Kosztorys zaakceptowany', icon: 'i-lucide-file-check', color: 'success' },
+  EstimateDeclined: { label: 'Kosztorys odrzucony', icon: 'i-lucide-file-x', color: 'error' },
   Received: { label: 'Pojazd został przyjęty', icon: 'i-lucide-car', color: 'success' },
   Diagnostics: { label: 'Diagnostyka w toku', icon: 'i-lucide-search', color: 'info' },
   AwaitingApproval: { label: 'Oczekiwanie na akceptację kosztorysu', icon: 'i-lucide-file-clock', color: 'warning' },
@@ -48,6 +50,8 @@ export interface BookingStatus {
 }
 
 export interface BookingDetails {
+  orderId?: number | null
+  orderNumber?: string | null
   vehicle: Omit<ClientVehicle, 'id'>
   services: string[]
   faultDescription: string

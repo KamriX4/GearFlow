@@ -5,7 +5,8 @@
   "scripts": {
     "test": "playwright test",
     "ui": "playwright test --ui",
-    "record": "playwright test --config record.config.ts",
+    "record": "playwright test --config record.config.ts -g Nagrywanie",
+    "record:client": "playwright test --config record.config.ts -g Demonstracja",
     "report": "playwright show-report"
   },
   "devDependencies": {

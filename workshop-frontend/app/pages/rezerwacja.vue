@@ -127,19 +127,20 @@ if (isRetry) {
 </script>
 
 <template>
-  <div class="bg-(--ui-bg-muted) pt-6 pb-8 sm:pt-8 sm:pb-12">
-    <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+  <div class="pt-6 pb-8 sm:pt-8 sm:pb-12">
+    <div class="site-width">
       <!-- Nagłówek -->
       <div class="mb-8">
         <UButton
-          to="/"
+          :to="profile ? '/konto' : '/'"
+          :class="{ invisible: profilePending }"
           variant="ghost"
           color="neutral"
           icon="i-lucide-arrow-left"
           size="sm"
           class="mb-3"
         >
-          Powrót na stronę główną
+          {{ profile ? 'Powrót do Strefy Klienta' : 'Powrót na stronę główną' }}
         </UButton>
         <h1 class="text-2xl font-extrabold tracking-tight sm:text-3xl">
           Rezerwacja wizyty w serwisie

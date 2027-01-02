@@ -51,15 +51,18 @@ public class WorkOrdersController : ControllerBase
 
         var original = await _context.WorkOrders.AsNoTracking().SingleOrDefaultAsync(w => w.Id == id);
         if (original == null) return NotFound();
-        if (workorder.BookingId != original.BookingId || (original.BookingId != null &&
-            (original.VehicleId != workorder.VehicleId || original.ClientId != workorder.ClientId)))
+        if (workorder.ClientId != original.ClientId || workorder.VehicleId != original.VehicleId ||
+            workorder.BookingId != original.BookingId)
             return Conflict(new { message = "Nie można zmienić powiązania z rezerwacją." });
-        if (original.BookingId != null && workorder.Status != original.Status && !RepairStages.IsKnown(workorder.Status))
+        if (workorder.Status != original.Status && !RepairStages.CanSet(original, workorder.Status))
             return BadRequest(new { message = "Nieprawidłowy status naprawy." });
 
+        workorder.EstimateStatus = original.EstimateStatus;
         workorder.CreatedAt = original.CreatedAt;
         workorder.PublicTrackingToken = original.PublicTrackingToken;
         _context.Entry(workorder).State = EntityState.Modified;
+        if (workorder.Status != original.Status)
+            OrderEvent.Record(_context, workorder, "Status", workorder.Status, _clock.GetUtcNow().UtcDateTime);
 
         try
         {
@@ -98,6 +101,10 @@ public class WorkOrdersController : ControllerBase
             return BadRequest(new { message = "Nieprawidłowy status naprawy." });
         var order = await _context.WorkOrders.FindAsync(id);
         if (order == null) return NotFound();
+        if (!RepairStages.CanSet(order, request.Status))
+            return Conflict(new { message = "Etap zależy od decyzji dotyczącej kosztorysu." });
+        if (order.Status != request.Status)
+            OrderEvent.Record(_context, order, "Status", request.Status, _clock.GetUtcNow().UtcDateTime);
         order.Status = request.Status;
         order.CompletedAt = request.Status == "Completed" ? order.CompletedAt ?? _clock.GetUtcNow().UtcDateTime : null;
         await _context.SaveChangesAsync();
@@ -155,10 +162,12 @@ public class WorkOrdersController : ControllerBase
         if (string.IsNullOrWhiteSpace(workOrder.Status))
             workOrder.Status = "Received";
 
-        if (string.IsNullOrWhiteSpace(workOrder.EstimateStatus))
-            workOrder.EstimateStatus = "Draft";
+        workOrder.EstimateStatus = "Draft";
+        if (!RepairStages.CanSet(workOrder, workOrder.Status))
+            return BadRequest(new { message = "Nieprawidłowy status naprawy." });
 
         _context.WorkOrders.Add(workOrder);
+        OrderEvent.Record(_context, workOrder, "Status", workOrder.Status, workOrder.CreatedAt);
         await _context.SaveChangesAsync();
         await transaction.CommitAsync();
 
@@ -174,6 +183,10 @@ public class WorkOrdersController : ControllerBase
         {
             return NotFound();
         }
+
+        if (await _context.OrderEvents.AnyAsync(e => e.WorkOrderId == id) ||
+            await _context.OrderEstimates.AnyAsync(e => e.WorkOrderId == id))
+            return Conflict(new { message = "Nie można usunąć zlecenia z zapisaną historią." });
 
         _context.WorkOrders.Remove(workorder);
         await _context.SaveChangesAsync();
@@ -192,6 +205,11 @@ public record RepairStatusRequest([Required] string Status);
 
 internal static class RepairStages
 {
+    public static bool CanSet(WorkOrder order, string status) =>
+        IsKnown(status) && status is not ("EstimateAccepted" or "EstimateDeclined")
+        && (order.EstimateStatus != "Pending" || order.Status == status);
+
     public static bool IsKnown(string status) => status is "Received" or "Diagnostics" or "AwaitingApproval"
+        or "EstimateAccepted" or "EstimateDeclined"
         or "WaitingForParts" or "InProgress" or "QualityCheck" or "Ready" or "Completed" or "Rejected" or "Cancelled";
 }

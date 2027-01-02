@@ -6,6 +6,7 @@ import { repairStates } from "../../workshop-frontend/app/utils/bookingStatus";
 export { expect };
 export const friday = "2030-01-04";
 export const monday = "2030-01-07";
+const simulationTime = "2030-01-03T10:00:00Z";
 export const full = ["08:00", "08:00", "11:00", "11:00", "14:30"];
 
 // Kolejność i nazwy domyślnych kategorii z DbInitializer.SeedServiceCategoriesAsync.
@@ -29,11 +30,20 @@ const serviceCategories = [
 
 class Calendar {
   mailCode = "";
-  onMail = (_code: string) => {};
+  onMail = (_code: string, _address?: string) => {};
+  enableAdvisor() {
+    this.session.enableAdvisor();
+  }
   days = new Map<string, string[]>();
   offline = false;
   posts: string[] = [];
   private session = new Session();
+  seedDemo() {
+    this.session.seedDemo();
+  }
+  get vehicles() {
+    return this.session.profile()?.vehicles ?? [];
+  }
   beforeRead = async (_date: string) => {};
   beforeStatus = async () => {};
   beforeDetails = async () => {};
@@ -72,6 +82,22 @@ class Calendar {
       const method = request.method();
       const fail = (status: number, message: string) =>
         route.fulfill({ status, json: { message } });
+      if (path === "/api/Account" || path.startsWith("/api/Account/")) {
+        if (request.headers()["x-gearflow"] !== "web") return fail(401, "Zaloguj się.");
+        return this.session.account(route, (code, address) => {
+          this.mailCode = code;
+          this.onMail(code, address);
+        });
+      }
+      if (path === "/api/Bookings/queue" || /^\/api\/Bookings\/\d+\/status$/.test(path)
+        || path.startsWith("/api/WorkOrders/from-booking/")) {
+        if (request.headers()["x-gearflow"] !== "web") return fail(401, "Zaloguj się.");
+        return this.session.advisorVisit(route, serviceCategories, simulationTime);
+      }
+      if (path === "/api/Orders" || path.startsWith("/api/Orders/")) {
+        if (request.headers()["x-gearflow"] !== "web") return route.fulfill({ status: 401 });
+        return this.session.handleOrders(route);
+      }
       if (method === "POST" && path === "/api/Auth/register") {
         const result = this.session.register(request.postDataJSON());
         if (typeof result === "string")
@@ -131,7 +157,39 @@ class Calendar {
         const services = serviceCategories.filter(c => categoryIds.includes(c.id)).map(c => c.name);
         return route.fulfill({ json: {
           vehicle, services, name: guestName, email: guestEmail, contactPhone, faultDescription,
+          orderId: result.orderId, orderNumber: result.orderNumber,
         } });
+      }
+      const vehiclePath = path.match(/^\/api\/Client\/vehicles\/(\d+)$/);
+      if (vehiclePath && (method === "GET" || method === "PATCH")) {
+        const account = this.session.profile();
+        if (!account || request.headers()["x-gearflow"] !== "web")
+          return route.fulfill({ status: 401 });
+        const car = account.vehicles.find(v => v.id === Number(vehiclePath[1]));
+        if (!car) return route.fulfill({ status: 404 });
+        if (method === "PATCH") {
+          const data = request.postDataJSON();
+          const plate = data.licensePlate?.trim().toUpperCase();
+          const vin = data.vin?.trim().toUpperCase();
+          const fuel = data.fuelType?.trim();
+          const transmission = data.transmissionType?.trim();
+          if (!data.brand?.trim() || !data.model?.trim() ||
+              (data.year != null && (data.year < 1950 || data.year > new Date().getFullYear() + 1)) ||
+              (vin && vin.length !== 17) || plate?.length > 15 || fuel?.length > 20 || transmission?.length > 20 ||
+              !(data.year || vin || fuel || transmission || (plate && plate !== "BRAK")))
+            return fail(400, "Sprawdź dane pojazdu.");
+          if (data.brand.trim() !== car.brand || data.model.trim() !== car.model ||
+              (data.year && car.year != null) || (vin && car.vin?.trim()) ||
+              (plate && plate !== "BRAK" && car.licensePlate !== "BRAK" && car.licensePlate.trim()) ||
+              (fuel && car.fuelType?.trim()) || (transmission && car.transmissionType?.trim()))
+            return fail(409, "Dane pojazdu się zmieniły. Sprawdź aktualne wartości.");
+          if (data.year) car.year = data.year;
+          if (vin) car.vin = vin;
+          if (plate && plate !== "BRAK") car.licensePlate = plate;
+          if (fuel) car.fuelType = fuel;
+          if (transmission) car.transmissionType = transmission;
+        }
+        return route.fulfill({ json: car });
       }
       if (method === "POST" && path === "/api/Client/vehicles") {
         if (
@@ -219,18 +277,21 @@ class Calendar {
   }
 }
 
-export const test = base.extend<{ calendar: Calendar; controls: boolean }>({
+export const test = base.extend<{ calendar: Calendar; controls: boolean; autoOpenBooking: boolean }>({
   controls: [false, { option: true }],
+  autoOpenBooking: [true, { option: true }],
   calendar: [
-    async ({ page, controls }, use) => {
+    async ({ page, controls, autoOpenBooking }, use) => {
       const calendar = new Calendar();
       await calendar.attach(page, controls);
-      await page.clock.setFixedTime(new Date("2030-01-03T10:00:00Z"));
+      await page.clock.setFixedTime(new Date(simulationTime));
       await page.setExtraHTTPHeaders({ "x-booking-client-only": "1" });
-      await page.goto("/rezerwacja");
-      await expect(page.getByRole("button", { name: "08:00" })).toBeVisible({
-        timeout: 30000,
-      });
+      if (autoOpenBooking) {
+        await page.goto("/rezerwacja");
+        await expect(page.getByRole("button", { name: "08:00" })).toBeVisible({
+          timeout: 30000,
+        });
+      }
       await use(calendar);
     },
     { auto: true },

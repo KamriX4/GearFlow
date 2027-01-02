@@ -58,7 +58,7 @@ const services = [
   <div>
     <!-- 1. HERO SECTION -->
     <section
-      class="relative w-full overflow-hidden border-b border-(--ui-border) bg-white select-none dark:bg-zinc-950"
+      class="bg-page relative w-full overflow-hidden border-b border-(--ui-border) select-none"
       @click.self="selectedHotspot = null"
     >
       <!-- TŁO: Zdjęcie auta na 100% szerokości -->
@@ -95,7 +95,7 @@ const services = [
           >
             <div
               v-if="hoveredId === spot.id && selectedHotspot?.id !== spot.id"
-              class="dark:border-primary/40 pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-lg border border-(--ui-border) bg-(--ui-bg-elevated)/95 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-(--ui-text) shadow-lg backdrop-blur-sm"
+              class="bg-default dark:border-primary/40 pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-lg border border-(--ui-border) px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-(--ui-text) shadow-lg"
               :class="
                 spot.side === 'left' ? 'left-full ml-3' : 'right-full mr-3'
               "
@@ -112,7 +112,7 @@ const services = [
             :class="
               selectedHotspot?.id === spot.id
                 ? 'bg-primary ring-primary/35 scale-110 text-(--ui-text-inverted) ring-4'
-                : 'text-primary border-primary ring-primary/15 hover:ring-primary/35 hover:bg-primary border-2 bg-(--ui-bg-elevated)/95 ring-4 hover:text-(--ui-text-inverted)'
+                : 'bg-default text-primary border-primary ring-primary/15 hover:ring-primary/35 hover:bg-primary border-2 ring-4 hover:text-(--ui-text-inverted)'
             "
             @mouseenter="hoveredId = spot.id"
             @mouseleave="hoveredId = null"
@@ -132,7 +132,7 @@ const services = [
           >
             <div
               v-if="selectedHotspot?.id === spot.id"
-              class="dark:border-primary/40 absolute w-80 rounded-2xl border border-(--ui-border) bg-(--ui-bg-elevated)/95 p-4 text-(--ui-text) shadow-2xl backdrop-blur-md"
+              class="bg-default dark:border-primary/40 absolute w-80 rounded-2xl border border-(--ui-border) p-4 text-(--ui-text) shadow-2xl"
               :class="[
                 spot.side === 'left' ? 'left-full ml-3' : 'right-full mr-3',
                 spot.y > 60 ? 'bottom-0' : 'top-0'
@@ -199,7 +199,7 @@ const services = [
 
       <!-- ŚRODEK: Mniejszy, kompaktowy boks z półprzezroczystym ciemnym tłem -->
       <div
-        class="relative z-10 mx-auto max-w-7xl px-4 py-14 sm:px-6 sm:py-20 lg:px-8 lg:py-24"
+        class="site-width relative z-10 py-14 sm:py-20 lg:py-24"
       >
         <div
           class="mx-auto max-w-lg rounded-2xl border border-white/15 bg-zinc-950/40 px-6 py-7 text-center shadow-2xl backdrop-blur-md sm:px-8 sm:py-8"
@@ -261,7 +261,7 @@ const services = [
               :class="
                 selectedHotspot?.id === spot.id
                   ? 'border-primary bg-primary text-(--ui-text-inverted)'
-                  : 'hover:border-primary/50 border-(--ui-border) bg-(--ui-bg-elevated)/90 text-(--ui-text)'
+                  : 'bg-default hover:border-primary/50 border-(--ui-border) text-(--ui-text)'
               "
               @click="toggleHotspot(spot)"
             >
@@ -289,7 +289,7 @@ const services = [
           >
             <div
               v-if="selectedHotspot"
-              class="dark:border-primary/40 mt-3 rounded-2xl border border-(--ui-border) bg-(--ui-bg-elevated)/95 p-4 text-(--ui-text) shadow-xl backdrop-blur-md"
+              class="bg-default dark:border-primary/40 mt-3 rounded-2xl border border-(--ui-border) p-4 text-(--ui-text) shadow-xl"
             >
               <div class="mb-2.5 flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
@@ -346,9 +346,9 @@ const services = [
     <!-- 2. JAK TO DZIAŁA -->
     <section
       id="jak-to-dziala"
-      class="border-(--ui-border) bg-(--ui-bg-muted) py-16"
+      class="border-default border-b py-16"
     >
-      <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+      <div class="site-width">
         <div class="mx-auto mb-12 max-w-2xl text-center">
           <h2 class="mb-3 text-3xl font-bold">
             Jak działa obsługa w GearFlow?
@@ -408,7 +408,7 @@ const services = [
 
     <!-- 3. USŁUGI -->
     <section id="uslugi" class="py-16">
-      <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+      <div class="site-width">
         <div
           class="mb-12 flex flex-col justify-between gap-4 md:flex-row md:items-end"
         >

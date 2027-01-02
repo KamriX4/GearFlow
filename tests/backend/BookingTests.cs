@@ -155,6 +155,76 @@ public sealed class BookingTests : IDisposable
     private static JsonElement Json(IActionResult result) =>
         JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(result).Value, JsonSerializerOptions.Web);
 
+    [Fact]
+    public async Task OrderMessagesEstimatesAndReadStateArePrivateAndVersioned()
+    {
+        User Account(string role, string email) => new()
+        {
+            Email = email, Role = role, FirstName = "Jan", LastName = "Test",
+            PasswordHash = "test", Phone = "000000000"
+        };
+        var client = Account("Client", "test@example.org");
+        var other = Account("Client", "other@example.org");
+        var advisor = Account("Advisor", "advisor@example.org");
+        db.Users.AddRange(client, other, advisor);
+        await db.SaveChangesAsync();
+        var orders = new OrdersController(db, TimeProvider.System) { ControllerContext = api.ControllerContext };
+        void Login(User u) => api.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, u.Id.ToString()), new Claim(ClaimTypes.Role, u.Role)], "test"));
+        Login(client);
+        var token = Json(await Book(8)).GetProperty("trackingToken").GetGuid();
+        var booking = db.Bookings.Single();
+        Login(advisor);
+        await api.UpdateBookingStatus(booking.Id, new("Confirmed"));
+        var intake = new WorkOrdersController(db, TimeProvider.System) { ControllerContext = api.ControllerContext };
+        await intake.ReceiveVehicle(booking.Id, new(88000));
+        var order = db.WorkOrders.Single();
+        int id = order.Id;
+        Assert.IsType<NoContentResult>(await orders.Report(id, new("Diagnostics", "Klocki", null)));
+        Assert.IsType<NoContentResult>(await orders.Message(id, new("Proponuję wymianę.")));
+        var line = new EstimateLine("Labor", "Serwis", 1.5m, 100, 23);
+        Assert.IsType<BadRequestObjectResult>(await orders.Publish(id, new(0, [line with { Quantity = -1 }], null)));
+        var first = Json(await orders.Publish(id, new(0, [line], null)));
+        Assert.Equal(184.50m, first.GetProperty("gross").GetDecimal());
+        Assert.IsType<ConflictObjectResult>(await orders.Export(id));
+        Assert.IsType<ConflictObjectResult>(await orders.Publish(id, new(0, [line], null)));
+        await orders.Publish(id, new(1, [line, new("Part", "Klocki", 1, 200, 23)], "Druga wersja"));
+        Assert.IsType<ConflictObjectResult>(await intake.UpdateRepairStatus(id, new("Ready")));
+        Login(other);
+        Assert.IsType<NotFoundResult>(await orders.Details(id));
+        Assert.IsType<NotFoundResult>(await orders.Message(id, new("test")));
+        Assert.IsType<NotFoundResult>(await orders.Decide(id, new(2, true)));
+        Assert.Equal(0, Json(await orders.Inbox()).GetProperty("unread").GetInt32());
+        await orders.MarkRead(int.MaxValue);
+        Login(client);
+        var inbox = Json(await orders.Inbox());
+        Assert.Equal(6, inbox.GetProperty("unread").GetInt32());
+        Assert.All(inbox.GetProperty("items").EnumerateArray(),
+            item => Assert.Equal(token.ToString(), item.GetProperty("trackingToken").GetString()));
+        await orders.MarkRead(inbox.GetProperty("items")[1].GetProperty("id").GetInt32(), single: true);
+        Assert.Equal(5, Json(await orders.Inbox()).GetProperty("unread").GetInt32());
+        await orders.MarkRead(inbox.GetProperty("items")[0].GetProperty("id").GetInt32());
+        Assert.Equal(0, Json(await orders.Inbox()).GetProperty("unread").GetInt32());
+        Assert.Equal(order.OrderNumber, Json(await api.Details(new(token))).GetProperty("orderNumber").GetString());
+        Assert.False(Json(await api.Track(new(token))).GetProperty("repair").TryGetProperty("orderNumber", out _));
+        Assert.IsType<ConflictObjectResult>(await orders.Decide(id, new(1, true)));
+        Assert.IsType<NoContentResult>(await orders.Decide(id, new(2, false)));
+        Assert.IsType<ConflictObjectResult>(await orders.Decide(id, new(2, true)));
+        Assert.IsType<NoContentResult>(await orders.Message(id, new("Proszę o korektę.")));
+        Login(advisor);
+        await orders.Publish(id, new(2, [line], "Korekta"));
+        Login(client);
+        Assert.IsType<NoContentResult>(await orders.Decide(id, new(3, true)));
+        var detail = Json(await orders.Details(id));
+        Assert.Equal(2, detail.GetProperty("messages").GetArrayLength());
+        Assert.Equal("Accepted", detail.GetProperty("estimates")[0].GetProperty("status").GetString());
+        Assert.Equal("Declined", detail.GetProperty("estimates")[1].GetProperty("status").GetString());
+        Assert.Equal("Superseded", detail.GetProperty("estimates")[2].GetProperty("status").GetString());
+        Login(advisor);
+        Assert.Equal($"order-{id}-v3", Json(await orders.Export(id)).GetProperty("externalId").GetString());
+        Assert.IsType<ConflictObjectResult>(await intake.DeleteWorkOrder(id));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -182,7 +252,10 @@ public sealed class BookingTests : IDisposable
         db.Users.Add(advisor);
         await db.SaveChangesAsync();
         var clock = new Clock { Now = new DateTimeOffset(2030, 1, 7, 7, 12, 0, TimeSpan.Zero) };
-        var orders = new WorkOrdersController(db, clock) { ControllerContext = api.ControllerContext };
+        var orders = new WorkOrdersController(db, clock)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
         orders.HttpContext.User = new ClaimsPrincipal(
             new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, advisor.Id.ToString())], "test"));
         Assert.IsType<ConflictObjectResult>((await orders.ReceiveVehicle(booking.Id, new(120000))).Result);
@@ -197,6 +270,14 @@ public sealed class BookingTests : IDisposable
         Assert.Equal(signedIn, order.ClientId.HasValue);
         Assert.Equal(booking.ClientId, order.ClientId);
         Assert.Equal(signedIn ? null : booking.ContactPhone, order.GuestPhone);
+        if (signedIn)
+        {
+            var panel = new ClientController(db) { ControllerContext = api.ControllerContext };
+            var history = Json(await panel.History());
+            var item = Assert.Single(history.GetProperty("orders").EnumerateArray());
+            Assert.Equal(token, item.GetProperty("trackingToken").GetGuid());
+            Assert.Equal(DateTimeKind.Utc, item.GetProperty("createdAt").GetDateTime().Kind);
+        }
         var intake = clock.Now.UtcDateTime;
         clock.Now = clock.Now.AddHours(3);
         db.ChangeTracker.Clear();
@@ -356,6 +437,52 @@ public sealed class BookingTests : IDisposable
     }
 
     [Fact]
+    public async Task ClientCanOnlyFillEmptyFieldsOfOwnVehicle()
+    {
+        var panel = new ClientController(db) { ControllerContext = api.ControllerContext };
+        var owner = new User
+        {
+            Email = "car@example.org", Role = "Client", FirstName = "Jan", LastName = "Test",
+            PasswordHash = "test", Phone = "000000000"
+        };
+        var car = new Vehicle { Owner = owner, Brand = "Audi", Model = "Q3", LicensePlate = "BRAK" };
+        db.Vehicles.Add(car);
+        await db.SaveChangesAsync();
+        var input = new CreateVehicleRequest("Audi", "Q3", 2018, "Diesel", "Manualna", " gka 12345 ", "abcdefghijkl12345");
+        void SignIn(int id) => api.HttpContext.User = new ClaimsPrincipal(
+            new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, id.ToString())], "test"));
+
+        Assert.IsType<UnauthorizedResult>(await panel.CompleteVehicle(car.Id, input));
+        SignIn(owner.Id + 1);
+        Assert.IsType<NotFoundResult>(await panel.VehicleDetails(car.Id));
+        Assert.IsType<NotFoundResult>(await panel.CompleteVehicle(car.Id, input));
+        SignIn(owner.Id);
+        Assert.IsType<BadRequestObjectResult>(await panel.CompleteVehicle(car.Id, input with { Vin = "123" }));
+        Assert.IsType<ConflictObjectResult>(await panel.CompleteVehicle(car.Id, input with { Model = "A4" }));
+
+        // Pracownik dopisał rok i przebieg po otwarciu formularza przez klienta.
+        car.Year = 2019;
+        car.Mileage = 123000;
+        await db.SaveChangesAsync();
+        Assert.IsType<ConflictObjectResult>(await panel.CompleteVehicle(car.Id, input));
+        var details = Json(await panel.VehicleDetails(car.Id));
+        Assert.Equal(JsonValueKind.Null, details.GetProperty("vin").ValueKind);
+        var saved = Json(await panel.CompleteVehicle(car.Id, input with { Year = null }));
+        Assert.Equal(2019, saved.GetProperty("year").GetInt32());
+        Assert.Equal(123000, saved.GetProperty("mileage").GetInt32());
+        Assert.Equal("GKA 12345", saved.GetProperty("licensePlate").GetString());
+        Assert.Equal("ABCDEFGHIJKL12345", saved.GetProperty("vin").GetString());
+        Assert.Equal("Diesel", saved.GetProperty("fuelType").GetString());
+        Assert.Equal("Manualna", saved.GetProperty("transmissionType").GetString());
+        var empty = new CreateVehicleRequest("Audi", "Q3", null, null, null, null, null);
+        Assert.IsType<BadRequestObjectResult>(await panel.CompleteVehicle(car.Id, empty));
+        Assert.IsType<ConflictObjectResult>(await panel.CompleteVehicle(car.Id, empty with { Vin = "12345678901234567" }));
+        Assert.IsType<ConflictObjectResult>(await panel.CompleteVehicle(car.Id, empty with { LicensePlate = "ABC" }));
+        Assert.IsType<ConflictObjectResult>(await panel.CompleteVehicle(car.Id, empty with { FuelType = "Benzyna" }));
+        Assert.IsType<ConflictObjectResult>(await panel.CompleteVehicle(car.Id, empty with { TransmissionType = "Auto" }));
+    }
+
+    [Fact]
     public async Task AccountShowsOnlyOwnedVehiclesOrdersAndBookings()
     {
         User Client(string email) => new()
@@ -388,7 +515,8 @@ public sealed class BookingTests : IDisposable
         Assert.IsType<OkObjectResult>(await Reuse(vehicle.Id));
         Assert.Single(Json(await panel.Profile()).GetProperty("vehicles").EnumerateArray());
         var history = Json(await panel.History());
-        Assert.Single(history.GetProperty("orders").EnumerateArray());
+        var standalone = Assert.Single(history.GetProperty("orders").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, standalone.GetProperty("trackingToken").ValueKind);
         var bookings = history.GetProperty("bookings").EnumerateArray().ToArray();
         Assert.Equal(2, bookings.Length);
         Assert.Contains(bookings, b => b.GetProperty("trackingToken").GetGuid() == token);
@@ -400,12 +528,92 @@ public sealed class BookingTests : IDisposable
         Assert.Empty(empty.GetProperty("orders").EnumerateArray());
     }
 
+    [Fact]
+    public async Task AdvisorQueueContainsBookingsUntilRejectedOrReceived()
+    {
+        await Book(8);
+        await Book(11);
+        var visits = Json(await api.Queue());
+        Assert.Equal(2, visits.GetArrayLength());
+        var id = visits[0].GetProperty("id").GetInt32();
+        await api.UpdateBookingStatus(visits[1].GetProperty("id").GetInt32(), new("Rejected", "Brak miejsca", "Pending"));
+        await api.UpdateBookingStatus(id, new("Confirmed", null, "Pending"));
+        Assert.IsType<ConflictObjectResult>(await api.UpdateBookingStatus(id, new("Rejected", "Nieaktualne", "Pending")));
+        var remaining = Assert.Single(Json(await api.Queue()).EnumerateArray());
+        Assert.Equal("Confirmed", remaining.GetProperty("status").GetString());
+        Assert.False(remaining.TryGetProperty("publicTrackingToken", out _));
+        var staff = new User { Email = "staff@example.test", FirstName = "Jan", LastName = "Test",
+            PasswordHash = "test", Role = "Advisor", Phone = "500600700" };
+        db.Users.Add(staff);
+        await db.SaveChangesAsync();
+        api.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, staff.Id.ToString())], "test"));
+        var orders = new WorkOrdersController(db, TimeProvider.System) { ControllerContext = api.ControllerContext };
+        await orders.ReceiveVehicle(id, new(91000));
+        Assert.Empty(Json(await api.Queue()).EnumerateArray());
+        Assert.Equal(91000, db.WorkOrders.Single().IntakeMileage);
+    }
+
+    [Theory]
+    [InlineData("Client")]
+    [InlineData("Advisor")]
+    public async Task AccountChangesRequireOwnerAndSeparateSingleUseCodes(string role)
+    {
+        var user = new User { Email = "test@example.test", FirstName = "Jan", LastName = "Test",
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword("Testowe123", 4), Role = role, Phone = "500600700" };
+        var other = new User { Email = "other@example.test", FirstName = "Ewa", LastName = "Test",
+            PasswordHash = user.PasswordHash, Role = role, Phone = "500600701" };
+        db.AddRange(user, other);
+        await db.SaveChangesAsync();
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var mail = new Mailbox();
+        var controller = new AccountController(db, new RegistrationCodes(cache, TimeProvider.System, mail))
+            { ControllerContext = api.ControllerContext };
+        void Login(User u) => api.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, u.Id.ToString()), new Claim(ClaimTypes.Role, role)], "test"));
+        Login(user);
+        Assert.IsType<BadRequestObjectResult>(await controller.Update(new("Anna", "Test", "500600701", [1])));
+        Assert.IsType<NoContentResult>(await controller.Update(new("Anna", "Test", "500600701", new byte[65536])));
+        var profile = Json(await controller.Profile());
+        Assert.False(profile.TryGetProperty("passwordHash", out _));
+        Assert.Equal("Anna", profile.GetProperty("firstName").GetString());
+        Assert.Equal(65536, profile.GetProperty("avatar").GetBytesFromBase64().Length);
+        Assert.IsType<BadRequestObjectResult>(await controller.Change(new("bad", "new@example.test")));
+        Assert.IsType<ConflictObjectResult>(await controller.Change(new("Testowe123", other.Email)));
+        static JsonElement Challenge(IActionResult result) =>
+            JsonSerializer.SerializeToElement(Assert.IsType<AcceptedResult>(result).Value, JsonSerializerOptions.Web);
+        var first = Challenge(await controller.Change(new("Testowe123", "new@example.test")));
+        var code = new ConfirmUpdate(first.GetProperty("verificationId").GetGuid(), mail.Code!);
+        Assert.Equal(user.Email, mail.Address);
+        Login(other);
+        Assert.IsType<BadRequestObjectResult>(await controller.Confirm(code));
+        Login(user);
+        var second = Challenge(await controller.Confirm(code));
+        Assert.Equal("test@example.test", user.Email);
+        Assert.Equal("new@example.test", mail.Address);
+        Assert.IsType<BadRequestObjectResult>(await controller.Confirm(code));
+        Assert.IsType<NoContentResult>(await controller.Confirm(new(second.GetProperty("verificationId").GetGuid(), mail.Code!)));
+        Assert.Equal("new@example.test", user.Email);
+        var version = user.SessionVersion;
+        Assert.NotNull(version);
+        var third = Challenge(await controller.Change(new("Testowe123", NewPassword: "Zmienione321")));
+        Assert.Equal(user.Email, mail.Address);
+        Assert.True(BCrypt.Net.BCrypt.Verify("Testowe123", user.PasswordHash));
+        var passwordCode = new ConfirmUpdate(third.GetProperty("verificationId").GetGuid(), mail.Code!);
+        Assert.IsType<NoContentResult>(await controller.Confirm(passwordCode));
+        Assert.NotEqual(version, user.SessionVersion);
+        Assert.True(BCrypt.Net.BCrypt.Verify("Zmienione321", user.PasswordHash));
+        Assert.IsType<BadRequestObjectResult>(await controller.Confirm(passwordCode));
+    }
+
     private sealed class Mailbox : IRegistrationMailer
     {
         public string? Code { get; private set; }
         public bool Available { get; set; } = true;
-        public Task<bool> SendAsync(string address, string code, CancellationToken cancellation)
+        public string? Address { get; private set; }
+        public Task<bool> SendAsync(string address, string code, CancellationToken cancellation, string purpose)
         {
+            Address = address;
             Code = Available ? code : null;
             return Task.FromResult(Available);
         }

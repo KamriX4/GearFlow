@@ -1,11 +1,16 @@
 import type { Page } from "@playwright/test";
 import { test, expect, fillForm, friday } from "../booking";
+import { demo } from "../orders";
 
 test.use({ controls: true });
 
 async function fillRegistration(page: Page, email: string) {
   await page.goto("/konto");
   await page.getByRole("link", { name: "Załóż konto" }).click();
+  await enterRegistrationData(page, email);
+}
+
+async function enterRegistrationData(page: Page, email: string) {
   await page.getByLabel("Imię").fill("Ewa");
   await page.getByLabel("Nazwisko").fill("Kowalska");
   await page.getByLabel("Telefon").fill("500600700");
@@ -20,15 +25,102 @@ async function register(
   email: string,
 ) {
   await fillRegistration(page, email);
-  await page.getByRole("button", { name: "Wyślij kod" }).click();
+  await page.getByRole("button", { name: "Zarejestruj się" }).click();
   const code = page.getByLabel("Kod z wiadomości e-mail");
   await expect(code).toBeVisible();
   await code.fill(calendar.mailCode);
   await page.getByRole("button", { name: "Potwierdź i utwórz konto" }).click();
   await expect(
-    page.getByText("Nie masz jeszcze rezerwacji na tym koncie."),
+    page.getByText("Tu pojawią się Twoje rezerwacje i naprawy."),
   ).toBeVisible();
 }
+
+test.describe("Start nagrywarki", () => {
+  test.use({ autoOpenBooking: false });
+
+  test("Można przejść do rejestracji przed pobraniem godzin", async ({ page, calendar }) => {
+    const gate = Promise.withResolvers<void>();
+    calendar.beforeRead = () => gate.promise;
+    let delivered = "";
+    calendar.onMail = code => { delivered = code; };
+    try {
+      await page.goto("/rezerwacja", { waitUntil: "commit" });
+      await page.getByRole("link", { name: "Strefa Klienta", exact: true }).click();
+      await page.getByRole("link", { name: "Załóż konto" }).click();
+      await enterRegistrationData(page, "test@example.org");
+      await page.getByRole("button", { name: "Zarejestruj się" }).click();
+      await expect(page.getByLabel("Kod z wiadomości e-mail")).toBeVisible();
+      expect(delivered).toMatch(/^[0-9]{6}$/);
+    } finally {
+      gate.resolve();
+    }
+  });
+});
+
+test("Ikony znikają podczas wpisywania, a tekst przycisków jest wyśrodkowany", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/logowanie");
+  for (const action of ["Zaloguj się", "Zarejestruj się"]) {
+    const button = page.getByRole("button", { name: action });
+    await expect(button).toBeEnabled();
+    await expect(button).toHaveCSS("color", "rgb(255, 255, 255)");
+    const offset = await button.evaluate(element => {
+      const range = document.createRange();
+      const text = [...element.childNodes].find(n => n.nodeType === Node.TEXT_NODE && n.textContent?.trim());
+      range.selectNodeContents(text!);
+      const label = range.getBoundingClientRect();
+      const box = element.getBoundingClientRect();
+      return (label.left + label.right - box.left - box.right) / 2;
+    });
+    expect(Math.abs(offset)).toBeLessThan(1);
+    for (const input of await page.locator('input[type="email"],input[type="password"]').all()) {
+      const icon = input.locator('..').locator('[data-slot="leading"]');
+      await expect(icon).toBeVisible();
+      await input.focus();
+      await expect(icon).toBeHidden();
+      await input.fill("test");
+      await input.blur();
+      await expect(icon).toBeHidden();
+      await input.clear();
+      await input.blur();
+      await expect(icon).toBeVisible();
+    }
+    if (action === "Zaloguj się") await page.getByRole("link", { name: "Załóż konto" }).click();
+  }
+});
+
+test("Walidacja logowania i rejestracji wskazuje pola po próbie wysłania", async ({ page, calendar }) => {
+  await page.goto("/logowanie");
+  const invalid = page.locator('form input[aria-invalid="true"]');
+  await expect(page.getByLabel("Adres e-mail")).toBeVisible();
+  await expect(invalid).toHaveCount(0);
+  await page.getByRole("button", { name: "Zaloguj się" }).click();
+  await expect(invalid).toHaveCount(2);
+  await expect(page.getByLabel("Adres e-mail")).toBeFocused();
+  await expect(page.getByText("Podaj hasło.")).toBeVisible();
+  await page.getByLabel("Adres e-mail").fill("test@");
+  await expect(page.getByText("Podaj poprawny adres e-mail.")).toBeVisible();
+  await page.getByLabel("Adres e-mail").fill("test@example.org");
+  await expect(invalid).toHaveCount(1);
+  await page.getByRole("button", { name: "Zaloguj się" }).click();
+  await expect(page.getByLabel("Hasło")).toBeFocused();
+  await page.getByRole("link", { name: "Załóż konto" }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const send = page.getByRole("button", { name: "Zarejestruj się" });
+  await expect(send).toBeVisible();
+  await expect(invalid).toHaveCount(0);
+  await send.click();
+  await expect(invalid).toHaveCount(6);
+  await expect(page.getByLabel("Imię")).toBeFocused();
+  await page.getByLabel("Imię").fill("Ewa");
+  await page.getByLabel("Telefon").fill("123");
+  await page.getByLabel("Hasło", { exact: true }).fill("test");
+  await send.click();
+  await expect(page.getByLabel("Nazwisko")).toBeFocused();
+  await expect(page.getByText("Podaj 9-cyfrowy numer telefonu.")).toBeVisible();
+  await expect(page.getByText(/Hasło musi mieć/)).toBeVisible();
+  expect(calendar.mailCode).toBe("");
+});
 
 test("Rejestracja wymaga zgodnych haseł i kodu z poczty", async ({
   page,
@@ -37,24 +129,55 @@ test("Rejestracja wymaga zgodnych haseł i kodu z poczty", async ({
   await page.setViewportSize({ width: 390, height: 844 });
   await fillRegistration(page, "mail@example.org");
   await page.getByLabel("Powtórz hasło").fill("Niezgodne1");
-  await page.getByRole("button", { name: "Wyślij kod" }).click();
+  await page.getByRole("button", { name: "Zarejestruj się" }).click();
   await expect(page.getByText("Hasła muszą być identyczne.")).toBeVisible();
   expect(calendar.mailCode).toBe("");
   await page.getByLabel("Powtórz hasło").fill("Testowe123");
   await expect(page.getByText("Hasła muszą być identyczne.")).toBeHidden();
-  await page.getByRole("button", { name: "Wyślij kod" }).click();
+  await page.getByRole("button", { name: "Zarejestruj się" }).click();
   const code = page.getByLabel("Kod z wiadomości e-mail");
   await expect(code).toBeVisible();
   await expect(
     page.getByRole("button", { name: /Wyślij ponownie/ }),
   ).toBeDisabled();
   expect(calendar.mailCode).toMatch(/^[0-9]{6}$/);
+  await code.fill("123");
+  await page.getByRole("button", { name: "Potwierdź i utwórz konto" }).click();
+  await expect(page.getByText(/Wpisz 6-cyfrowy kod/)).toBeVisible();
+  await expect(code).toBeFocused();
   await code.fill(calendar.mailCode === "000000" ? "111111" : "000000");
   await page.getByRole("button", { name: "Potwierdź i utwórz konto" }).click();
   await expect(page.getByText(/Kod jest błędny/)).toBeVisible();
   await code.fill(calendar.mailCode);
   await page.getByRole("button", { name: "Potwierdź i utwórz konto" }).click();
   await expect(page.getByText("Moje pojazdy")).toBeVisible();
+});
+
+test("Logowanie i rejestracja pokazują krótki komunikat pod formularzem", async ({ page, calendar }) => {
+  await page.goto("/logowanie");
+  await expect(page.getByRole("button", { name: "Zaloguj się" })).toBeEnabled();
+  await page.getByLabel("Adres e-mail").fill("konto@example.org");
+  await page.getByLabel("Hasło").fill("Testowe123");
+  await page.getByRole("button", { name: "Zaloguj się" }).click();
+  const alert = page.locator("main form").getByRole("alert");
+  await expect(alert).toContainText("Nieprawidłowy e-mail lub hasło");
+  expect((await alert.boundingBox())!.height).toBeLessThanOrEqual(36);
+  await register(page, calendar, "konto@example.org");
+  const header = page.getByRole("link", { name: "Strefa Klienta", exact: true });
+  const background = await header.evaluate(el => getComputedStyle(el).backgroundColor);
+  for (const name of ["Wyloguj się", "Dodaj pojazd"]) {
+    const button = page.getByRole("button", { name });
+    await expect(button).toHaveCSS("cursor", "pointer");
+    await expect(button).toHaveCSS("background-color", background);
+  }
+  await page.getByRole("button", { name: "Wyloguj się" }).click();
+  await page.waitForURL("/");
+  await fillRegistration(page, "konto@example.org");
+  await page.getByRole("button", { name: "Zarejestruj się" }).click();
+  await expect(alert).toContainText("Użytkownik o podanym adresie e-mail już istnieje.");
+  expect((await alert.boundingBox())!.height).toBeLessThanOrEqual(36);
+  await page.getByLabel("Adres e-mail").fill("inne@example.org");
+  await expect(alert).toBeHidden();
 });
 
 async function book(page: Page, time: string) {
@@ -189,7 +312,7 @@ test("Inny termin dla klienta wykorzystuje pojazd z konta bez tworzenia kopii", 
   await page.getByText("Wyślij zgłoszenie").click();
   await expect(page.getByText("Zgłoszenie wysłane")).toBeVisible();
   await page.getByRole("link", { name: "Strefa Klienta", exact: true }).click();
-  await expect(page.getByRole("link", { name: /Audi Q3.*Umów wizytę/ })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /Audi Q3.*Szczegóły pojazdu/ })).toHaveCount(1);
   await expect(page.getByRole("link", { name: /Oczekuje na decyzję.*Audi/ })).toBeVisible();
 });
 
@@ -415,7 +538,10 @@ test.describe("Panel bez narzędzi symulacji", () => {
     calendar,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: "dark" });
     await register(page, calendar, "auto@example.org");
+    await page.getByRole("button", { name: "Dodaj pojazd" }).click();
+    await page.getByRole("button", { name: "Powrót do Strefy Klienta" }).click();
     await page.getByRole("button", { name: "Dodaj pojazd" }).click();
     const form = page.getByRole("dialog");
     await form.getByLabel("Marka").fill("Skoda");
@@ -425,17 +551,121 @@ test.describe("Panel bez narzędzi symulacji", () => {
     ).toBeInViewport();
     await form.getByRole("button", { name: "Zapisz pojazd" }).click();
     await expect(
-      page.getByRole("link", { name: /Skoda Fabia.*Umów wizytę/ }),
+      page.getByRole("button", { name: /Skoda Fabia.*Szczegóły pojazdu/ }),
     ).toBeVisible();
     await page.reload();
+    const tile = page.getByRole("button", { name: /Skoda Fabia.*Szczegóły pojazdu/ });
+    await tile.click();
+    await expect(form.getByLabel("Marka")).not.toBeEditable();
+    await expect(form.getByLabel("Model")).not.toBeEditable();
+    await expect(form.getByLabel("Nr rejestracyjny")).toHaveValue("");
+    await expect(form).toHaveCSS("color-scheme", "dark");
+    const surface = await form.evaluate(el => getComputedStyle(el).backgroundColor);
+    await expect(form.getByLabel("Rok produkcji")).toHaveCSS("background-color", surface);
+    await expect(form.getByLabel("Paliwo")).toHaveCSS("background-color", surface);
+    const save = form.getByRole("button", { name: "Zapisz zmiany" });
+    const booking = form.getByText("Umów wizytę dla tego pojazdu");
+    await expect(save).toBeDisabled();
+    await expect(booking).toBeEnabled();
+    await expect(booking).toHaveCSS("color", "rgb(255, 255, 255)");
+    await expect(booking.locator('[data-slot="leadingIcon"]')).toHaveCSS("color", "rgb(255, 255, 255)");
+    const locked = await form.getByLabel("Marka").evaluate(el => getComputedStyle(el).backgroundColor);
+    expect(locked).not.toBe(surface);
+    await expect(save).toHaveCSS("background-color", locked);
+    const inactiveColor = await save.evaluate(el => getComputedStyle(el).color);
+    expect(inactiveColor).not.toBe("rgb(255, 255, 255)");
+    await form.getByLabel("Rok produkcji").fill("2019");
+    await form.getByLabel("VIN").fill("abcdefghijkl12345");
+    await expect(booking).toBeDisabled();
+    await expect(save).toHaveCSS("color", "rgb(255, 255, 255)");
+    await expect(booking).toHaveCSS("color", inactiveColor);
+    await expect(booking).toHaveCSS("background-color", locked);
+    await save.click();
+    await expect(booking).toBeEnabled();
+    await expect(form.getByLabel("VIN")).toHaveValue("ABCDEFGHIJKL12345");
+    await expect(form.getByLabel("Rok produkcji")).not.toBeEditable();
+    await expect(form.getByLabel("Rok produkcji")).toHaveCSS("background-color", locked);
+    await form.getByRole("button", { name: "Powrót do Strefy Klienta" }).click();
+    await expect(tile).toContainText("2019");
+    await tile.click();
+    await expect(form.getByLabel("VIN")).not.toBeEditable();
+    await expect(form.getByLabel("Nr rejestracyjny")).toBeEditable();
+    await form.getByRole("button", { name: "Powrót do Strefy Klienta" }).click();
     await expect(
-      page.getByRole("link", { name: /Skoda Fabia.*Umów wizytę/ }),
-    ).toBeVisible();
-    await expect(
-      page.getByText("Nie masz jeszcze rezerwacji na tym koncie."),
+      page.getByText("Tu pojawią się Twoje rezerwacje i naprawy."),
     ).toBeVisible();
     expect(calendar.posts).toHaveLength(0);
   });
+});
+
+test("Powrót z rezerwacji zależy od zalogowania także bez wybranego auta", async ({ page, calendar }) => {
+  await expect(page.getByRole("link", { name: "Powrót na stronę główną" })).toHaveAttribute("href", "/");
+  await register(page, calendar, "powrot@example.org");
+  await page.getByRole("link", { name: "Umów pierwszą wizytę" }).click();
+  await page.getByRole("link", { name: "Powrót do Strefy Klienta" }).click();
+  await expect(page.getByRole("heading", { name: "Moje pojazdy" })).toBeVisible();
+});
+
+test("Zmiana w warsztacie blokuje nadpisanie i zachowuje pozostałe wpisy klienta", async ({ page, calendar }) => {
+  await register(page, calendar, "dane@example.org");
+  await page.getByRole("button", { name: "Dodaj pojazd" }).click();
+  const form = page.getByRole("dialog");
+  await form.getByLabel("Marka").fill("Ford");
+  await form.getByLabel("Model").fill("Focus");
+  await form.getByRole("button", { name: "Zapisz pojazd" }).click();
+  const tile = page.getByRole("button", { name: /Ford Focus.*Szczegóły pojazdu/ });
+  await expect(tile).toBeVisible();
+  const car = calendar.vehicles[0];
+  Object.assign(car, { fuelType: "Diesel", mileage: 95000 });
+  await tile.click();
+  await expect(form.getByLabel("Paliwo")).toHaveValue("Diesel");
+  await expect(form.getByText(/95\s000 km/)).toBeVisible();
+  await form.getByLabel("Rok produkcji").fill("2019");
+  await form.getByLabel("Nr rejestracyjny").fill("gka 12345");
+  car.year = 2020;
+  const save = form.getByRole("button", { name: "Zapisz zmiany" });
+  await save.click();
+  await expect(form.getByText(/Dane pojazdu się zmieniły/)).toBeVisible();
+  await expect(form.getByLabel("Rok produkcji")).toHaveValue("2020");
+  await expect(form.getByLabel("Rok produkcji")).not.toBeEditable();
+  await expect(form.getByLabel("Nr rejestracyjny")).toHaveValue("gka 12345");
+  expect(car.licensePlate).toBe("BRAK");
+  await save.click();
+  await expect(form.getByLabel("Nr rejestracyjny")).toHaveValue("GKA 12345");
+  await expect(form.getByLabel("Nr rejestracyjny")).not.toBeEditable();
+});
+
+test("Doradca widzi rezerwację nowego klienta i tworzy zlecenie przy przyjęciu", async ({ page, calendar }) => {
+  calendar.enableAdvisor();
+  await register(page, calendar, "ewa@example.org");
+  await page.goto("/rezerwacja");
+  await expect(page.getByPlaceholder("Jan Kowalski")).toHaveValue("Ewa Kowalska");
+  await page.getByPlaceholder("np. Audi").fill("Ford");
+  await page.getByPlaceholder("np. Q3 2.0 TDI").fill("Focus");
+  await book(page, "08:00");
+  await page.goto("/konto");
+  await page.getByRole("button", { name: "Wyloguj się" }).click();
+  await expect(page).toHaveURL("/");
+  await page.goto("/logowanie");
+  await expect(page.getByRole("button", { name: "Zaloguj się" })).toBeEnabled();
+  await page.getByLabel("Adres e-mail").fill(demo.advisor);
+  await page.getByLabel("Hasło", { exact: true }).fill(demo.password);
+  await page.getByRole("button", { name: "Zaloguj się" }).click();
+  await expect(page).toHaveURL(/\/panel$/);
+  await page.getByRole("button", { name: /Rezerwacje.*Do decyzji.*1/ }).click();
+  const queue = page.getByRole("dialog", { name: "Rezerwacje" });
+  await expect(queue.getByText("Ford Focus")).toBeVisible();
+  await expect(queue.getByText(/Ewa Kowalska.*500600700/)).toBeVisible();
+  await expect(queue.getByText("Test pojazdu")).toBeVisible();
+  await test.info().attach("Rezerwacje", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  await queue.getByRole("button", { name: "Potwierdź wizytę" }).click();
+  await queue.getByRole("button", { name: "Przyjmij pojazd" }).click();
+  await queue.getByLabel(/Przebieg/).fill("54321");
+  await queue.getByRole("button", { name: "Utwórz zlecenie" }).click();
+  await expect(queue).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Zlecenie ZL/2030/001" })).toBeVisible();
+  await page.getByRole("button", { name: /Rezerwacje.*0/ }).click();
+  await expect(queue.getByText(/Brak rezerwacji/)).toBeVisible();
 });
 
 test("Rejestracja i rezerwacja dla pojazdu z konta klienta", async ({
@@ -454,11 +684,23 @@ test("Rejestracja i rezerwacja dla pojazdu z konta klienta", async ({
   await form.getByRole("button", { name: "Zapisz pojazd" }).click();
   await expect(form).toBeHidden();
   await expect(
-    page.getByText("Nie masz jeszcze rezerwacji na tym koncie."),
+    page.getByText("Tu pojawią się Twoje rezerwacje i naprawy."),
   ).toBeVisible();
   await page.reload();
   await expect(page.getByText(/GKA 12345.*Diesel/)).toBeVisible();
-  await page.getByRole("link", { name: /Audi Q3.*Umów wizytę/ }).click();
+  await page.getByRole("button", { name: /Audi Q3.*Szczegóły pojazdu/ }).click();
+  await expect(form.getByLabel("Paliwo")).toHaveValue("Diesel");
+  await expect(form.getByLabel("Paliwo")).not.toBeEditable();
+  await expect(form).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  const save = form.getByRole("button", { name: "Zapisz zmiany" });
+  const locked = await save.evaluate(el => getComputedStyle(el).backgroundColor);
+  await expect(form.getByLabel("Paliwo")).toHaveCSS("background-color", locked);
+  await expect(form.getByLabel("Marka")).toHaveCSS("background-color", locked);
+  await expect(form.getByLabel("Rok produkcji")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  const booking = form.getByRole("link", { name: "Umów wizytę dla tego pojazdu" });
+  await expect(booking).toHaveCSS("color", "rgb(255, 255, 255)");
+  await booking.click();
+  await expect(page.getByRole("link", { name: "Powrót do Strefy Klienta" })).toHaveAttribute("href", "/konto");
   await expect(page.getByPlaceholder("np. Audi")).toHaveValue("Audi");
   await expect(page.getByPlaceholder("np. Q3 2.0 TDI")).toHaveValue("Q3");
   await expect(page.getByPlaceholder("Jan Kowalski")).toHaveValue(
@@ -474,17 +716,17 @@ test("Rejestracja i rezerwacja dla pojazdu z konta klienta", async ({
   await page.getByRole("button", { name: "Potwierdź wizytę" }).click();
   await expect(page.getByText("Rezerwacja potwierdzona")).toBeVisible();
   await page.goto("/konto");
-  await page.getByRole("link", { name: "Umów inne auto" }).click();
+  await page.getByRole("link", { name: "Umów inny pojazd" }).click();
   await page.getByPlaceholder("np. Audi").fill("Ford");
   await page.getByPlaceholder("np. Q3 2.0 TDI").fill("Focus");
   const second = await book(page, "11:00");
   expect(first).not.toBe(second);
   await page.getByRole("link", { name: "Strefa Klienta", exact: true }).click();
   await expect(
-    page.getByRole("link", { name: /Audi Q3.*Umów wizytę/ }),
+    page.getByRole("button", { name: /Audi Q3.*Szczegóły pojazdu/ }),
   ).toHaveCount(1);
   await expect(
-    page.getByRole("link", { name: /Ford Focus.*Umów wizytę/ }),
+    page.getByRole("button", { name: /Ford Focus.*Szczegóły pojazdu/ }),
   ).toBeVisible();
   await expect(
     page.getByRole("link", { name: /Oczekuje na decyzję.*Ford Focus/ }),
@@ -492,6 +734,19 @@ test("Rejestracja i rezerwacja dla pojazdu z konta klienta", async ({
   await page.getByRole("link", { name: /Rezerwacja potwierdzona/ }).click();
   await expect(page).toHaveURL(first);
   await expect(page.getByText("Rezerwacja potwierdzona")).toBeVisible();
+  await page.getByRole("button", { name: "Symulacja" }).click();
+  await page.getByRole("button", { name: "Przyjmij pojazd" }).click();
+  await expect(page.getByRole("heading", { name: "Status naprawy" })).toBeVisible();
+  await page.goto("/konto");
+  const visits = page.getByRole("region", { name: "Moje wizyty" });
+  await expect(visits.getByRole("link")).toHaveCount(2);
+  await expect(visits.getByText("Rezerwacja potwierdzona")).toHaveCount(0);
+  await expect(visits.getByText("Audi Q3")).toHaveCount(1);
+  const repair = visits.getByRole("link", { name: /Pojazd został przyjęty.*Audi Q3/ });
+  await expect(repair).toHaveAttribute("href", "/status" + new URL(first).hash);
+  await expect(repair).toContainText("Przyjęcie");
+  await repair.click();
+  await expect(page.getByRole("heading", { name: "Status naprawy" })).toBeVisible();
 });
 
 test("Symulacja oddziela konta i przywraca dane po ponownym logowaniu", async ({
@@ -523,7 +778,7 @@ test("Symulacja oddziela konta i przywraca dane po ponownym logowaniu", async ({
   await page.getByLabel("Hasło").fill("Testowe123");
   await page.getByRole("button", { name: "Zaloguj się" }).click();
   await expect(
-    page.getByRole("link", { name: /Toyota Yaris.*Umów wizytę/ }),
+    page.getByRole("button", { name: /Toyota Yaris.*Szczegóły pojazdu/ }),
   ).toBeVisible();
   await expect(
     page.getByRole("link", { name: /Oczekuje na decyzję/ }),

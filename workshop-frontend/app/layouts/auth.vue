@@ -5,7 +5,7 @@
       to="/"
       size="xl"
       color="neutral"
-      variant="subtle"
+      variant="outline"
       class="absolute left-8 top-8 rounded-full z-10"
     />
 

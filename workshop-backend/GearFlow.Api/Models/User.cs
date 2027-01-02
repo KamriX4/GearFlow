@@ -12,6 +12,12 @@ public partial class User
 
     public string PasswordHash { get; set; } = null!;
 
+    [JsonIgnore]
+    public byte[]? Avatar { get; set; }
+
+    [JsonIgnore, System.ComponentModel.DataAnnotations.ConcurrencyCheck]
+    public Guid? SessionVersion { get; set; }
+
     public string FirstName { get; set; } = null!;
 
     public string LastName { get; set; } = null!;

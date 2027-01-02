@@ -99,7 +99,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="mx-auto max-w-2xl px-4 py-8 sm:py-12">
+  <div class="site-width py-6 sm:py-8">
     <h1 v-if="!initialLoad || justSubmitted" class="mb-6 text-3xl font-bold tracking-tight">{{ title }}</h1>
     <div
       v-if="justSubmitted && !repair"
@@ -136,7 +136,7 @@ onMounted(() => {
         title="Nie znaleziono rezerwacji."
         description="Otwórz pełny link zapisany po wysłaniu zgłoszenia. Wizyty umówione po zalogowaniu znajdziesz też w Strefie Klienta."
       />
-      <div v-else class="space-y-5">
+      <div v-else class="grid items-center gap-4" :class="{ 'sm:grid-cols-2': repair }">
         <div class="flex items-start justify-between gap-2 sm:items-center">
           <div class="min-w-0" aria-live="polite">
             <UBadge
@@ -161,7 +161,7 @@ onMounted(() => {
             <span class="hidden sm:inline">Odśwież</span>
           </UButton>
         </div>
-        <div v-if="repair">
+        <div v-if="repair" class="sm:order-first">
           <p class="text-muted text-xs font-semibold uppercase">Data przyjęcia pojazdu</p>
           <time :datetime="repair.receivedAt" class="mt-1 block text-sm font-semibold">
             {{ intakeTime(repair.receivedAt) }}
@@ -205,8 +205,10 @@ onMounted(() => {
     </UCard>
     <BookingStatusDetails
       v-if="status && state"
-      :key="token"
+      :key="token + Boolean(repair)"
       :token="token"
+      :repair="repair"
+      @stage="stage => { if (repair) repair.status = stage }"
       @delivery="lockerDate = $event"
     />
   </div>

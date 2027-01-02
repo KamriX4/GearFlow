@@ -1,3 +1,59 @@
+// Instalowane wyłącznie w sesji z kontami demonstracyjnymi.
+export function demoLoginControls(accounts: typeof import("./orders").demo) {
+  if (window.top !== window || location.origin !== "http://localhost:3000") return;
+
+  const key = "gearflow-demo-role";
+  const observer = new MutationObserver(prepareLogin);
+
+  function prepareLogin() {
+    const form = document.querySelector('input[autocomplete="current-password"]')?.closest("form");
+    const email = form?.querySelector<HTMLInputElement>('input[type="email"]');
+    const password = form?.querySelector<HTMLInputElement>('input[type="password"]');
+    // Nuxt odblokowuje przycisk dopiero po podłączeniu obsługi formularza.
+    if (!form || !email || !password || !form.querySelector('button[type="submit"]:enabled')) return;
+    observer.disconnect();
+    if (form.previousElementSibling?.id === "demo-login") return;
+
+    const group = document.createElement("div");
+    group.id = "demo-login";
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "Konto testowe");
+    group.innerHTML = `
+      <style>
+        #demo-login { margin-bottom: 16px; font-size: 14px; font-weight: 600; }
+        #demo-login div { display: flex; padding: 3px; margin-top: 6px; background: var(--ui-bg-muted); border-radius: 9px; }
+        #demo-login button { flex: 1; padding: 6px; border-radius: 6px; }
+        #demo-login button:hover { background: var(--ui-bg-accented); }
+        #demo-login button[aria-pressed=true] { background: var(--ui-primary); color: white; }
+      </style>
+      Konto testowe
+      <div>
+        <button type="button" value="client">Klient</button>
+        <button type="button" value="advisor">Doradca</button>
+      </div>`;
+    form.before(group);
+    const buttons = group.querySelectorAll("button");
+    const choose = (role: "client" | "advisor") => {
+      sessionStorage.setItem(key, role);
+      for (const button of buttons) button.setAttribute("aria-pressed", String(button.value === role));
+      email.value = accounts[role];
+      password.value = accounts.password;
+      for (const input of [email, password]) input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    for (const button of buttons) button.onclick = () => choose(button.value === "advisor" ? "advisor" : "client");
+    choose(sessionStorage.getItem(key) === "advisor" ? "advisor" : "client");
+  }
+
+  function syncPage() {
+    observer.disconnect();
+    if (!["/logowanie", "/login"].includes(location.pathname)) return;
+    observer.observe(document, { subtree: true, childList: true, attributeFilter: ["disabled"] });
+    prepareLogin();
+  }
+  window.navigation.addEventListener("currententrychange", syncPage);
+  syncPage();
+}
+
 // Playwright instaluje ten skrypt tylko w nagrywarce i testach symulacji.
 export function simulationControls(stages: Record<string, { label: string }>) {
   if (window.top !== window || location.origin !== "http://localhost:3000")

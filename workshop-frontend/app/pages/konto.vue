@@ -1,14 +1,19 @@
 <script setup lang="ts">
+import { NuxtLink } from '#components'
+
 useSeoMeta({ title: 'Strefa Klienta', robots: 'noindex, nofollow' })
 interface ClientHistory {
   bookings: Array<
     Pick<BookingStatus, 'status' | 'preferredDate'> & {
       trackingToken: string
+      createdAt: string
       brand: string
       model: string
     }
   >
   orders: Array<{
+    id: number
+    trackingToken: string | null
     orderNumber: string
     status: string
     brand: string
@@ -19,13 +24,40 @@ interface ClientHistory {
 const api = useClientApi()
 const profile = ref<ClientProfile>()
 const history = ref<ClientHistory>()
+const visits = computed(() => {
+  if (!history.value) return []
+  const { bookings, orders } = history.value
+  const received = new Set(orders.map(order => order.trackingToken))
+  const reservations = bookings
+    .filter(booking => !received.has(booking.trackingToken))
+    .map(booking => ({
+      ...booking,
+      path: statusPath(booking.trackingToken),
+      orderNumber: null,
+      state: bookingStates[booking.status],
+      date: visitTime(booking.preferredDate)
+    }))
+  const repairs = orders.map(order => ({
+    ...order,
+    path: visitPath(order.trackingToken, order.id),
+    state: repairState(order.status),
+    date: intakeTime(order.createdAt)
+  }))
+  return [...reservations, ...repairs].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+})
+const cardClass = 'border-default bg-default flex min-w-0 flex-col items-start gap-3 rounded-xl border p-5 transition hover:shadow-sm lg:min-h-46'
+const cardsGrid = 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-4'
 const errorMessage = ref('')
 const toast = useToast()
 
 function vehicleSaved(vehicle: ClientVehicle) {
-  profile.value?.vehicles.unshift(vehicle)
+  const vehicles = profile.value?.vehicles
+  if (!vehicles) return
+  const index = vehicles.findIndex(car => car.id === vehicle.id)
+  if (index === -1) vehicles.unshift(vehicle)
+  else vehicles[index] = vehicle
   toast.add({
-    title: `Dodano pojazd ${vehicle.brand} ${vehicle.model}`,
+    title: index === -1 ? `Dodano pojazd ${vehicle.brand} ${vehicle.model}` : 'Zapisano dane pojazdu',
     color: 'success'
   })
 }
@@ -58,7 +90,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="mx-auto max-w-5xl space-y-8 px-4 py-10 sm:px-6">
+  <div class="site-width space-y-8 py-8">
     <UAlert v-if="errorMessage" :title="errorMessage" color="error">
       <template #actions>
         <UButton variant="outline" @click="load">Odśwież</UButton>
@@ -76,122 +108,96 @@ onMounted(load)
             {{ profile.email }} · {{ profile.phone }}
           </p>
         </div>
-        <UButton
-          color="neutral"
-          variant="outline"
-          icon="i-lucide-log-out"
-          @click="logout"
-          >Wyloguj się</UButton
-        >
+        <div class="flex flex-wrap gap-2">
+          <AccountSettings @saved="load" />
+          <UButton color="neutral" variant="outline" icon="i-lucide-log-out" class="client-action" @click="logout">
+            Wyloguj się
+          </UButton>
+        </div>
       </div>
-      <section>
-        <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 class="text-xl font-bold">Moje pojazdy</h2>
-          <div class="flex flex-wrap gap-2">
-            <AddVehicleModal @saved="vehicleSaved" />
-            <UButton to="/rezerwacja" icon="i-lucide-calendar-plus">{{
-              profile.vehicles.length
-                ? 'Umów inne auto'
-                : 'Umów pierwszą wizytę'
-            }}</UButton>
-          </div>
-        </div>
-        <div
-          v-if="profile.vehicles.length"
-          class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
-        >
-          <NuxtLink
-            v-for="car in profile.vehicles"
-            :key="car.id"
-            :to="{ path: '/rezerwacja', query: { pojazd: car.id } }"
-            class="border-default bg-elevated/50 hover:border-primary flex flex-col items-start gap-3 rounded-xl border p-5 transition"
-          >
-            <UIcon name="i-lucide-car-front" class="text-primary size-7" />
-            <div>
-              <h3 class="font-bold wrap-anywhere">
-                {{ car.brand }} {{ car.model }}
-              </h3>
-              <p class="text-muted mt-1 text-sm">
-                {{
-                  [
-                    car.licensePlate !== 'BRAK' && car.licensePlate,
-                    car.year,
-                    car.fuelType
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')
-                }}
-              </p>
+      <div class="grid items-start gap-8 lg:grid-cols-2">
+        <section class="min-w-0">
+          <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <h2 class="text-xl font-bold">Moje pojazdy</h2>
+            <div class="flex flex-wrap gap-2">
+              <VehicleModal @saved="vehicleSaved" />
+              <UButton to="/rezerwacja" icon="i-lucide-calendar-plus">{{
+                profile.vehicles.length
+                  ? 'Umów inny pojazd'
+                  : 'Umów pierwszą wizytę'
+              }}</UButton>
             </div>
-            <span
-              class="text-primary mt-auto flex items-center gap-2 text-sm font-semibold"
-              >Umów wizytę <UIcon name="i-lucide-arrow-right"
-            /></span>
-          </NuxtLink>
-        </div>
-        <p v-else class="text-muted text-sm">
-          Dodaj pojazd teraz lub umów wizytę. Przy rezerwacji nowego auta
-          zapiszemy je na Twoim koncie automatycznie.
-        </p>
-      </section>
-      <div v-if="history" class="grid items-start gap-6 md:grid-cols-2">
-        <section>
-          <h2 class="mb-4 text-xl font-bold">Rezerwacje</h2>
+          </div>
           <div
-            v-if="history.bookings.length"
-            class="divide-default border-default divide-y rounded-xl border"
+            v-if="profile.vehicles.length"
+            :class="cardsGrid"
           >
-            <NuxtLink
-              v-for="item in history.bookings"
-              :key="item.trackingToken"
-              :to="statusPath(item.trackingToken)"
-              class="hover:bg-elevated flex items-center justify-between gap-2 p-4"
+            <VehicleModal
+              v-for="car in profile.vehicles"
+              :key="car.id"
+              :car="car"
+              @refreshed="Object.assign(car, $event)"
+              @saved="vehicleSaved"
             >
-              <div>
-                <UBadge
-                  variant="subtle"
-                  :color="bookingStates[item.status].color"
-                  >{{ bookingStates[item.status].label }}</UBadge
-                >
-                <p class="mt-2 font-semibold wrap-anywhere">
-                  {{ item.brand }} {{ item.model }}
-                </p>
+              <button type="button" :class="cardClass" class="hover:border-primary cursor-pointer text-left">
+                <UIcon name="i-lucide-car-front" class="text-primary size-7" />
+                <span class="max-w-full">
+                  <span class="block font-bold wrap-anywhere">{{ car.brand }} {{ car.model }}</span>
+                  <span class="text-muted mt-1 block text-sm wrap-anywhere">
+                    {{
+                      [car.licensePlate !== 'BRAK' && car.licensePlate, car.year, car.fuelType]
+                        .filter(Boolean)
+                        .join(' · ')
+                    }}
+                  </span>
+                </span>
+                <span class="text-primary mt-auto flex items-center gap-2 text-sm font-semibold">
+                  Szczegóły pojazdu <UIcon name="i-lucide-arrow-right" />
+                </span>
+              </button>
+            </VehicleModal>
+          </div>
+          <p v-else class="text-muted text-sm">
+            Dodaj pojazd teraz lub umów wizytę. Przy rezerwacji nowego auta
+            zapiszemy je na Twoim koncie automatycznie.
+          </p>
+        </section>
+        <section v-if="history" aria-labelledby="visits-heading" class="min-w-0">
+          <h2 id="visits-heading" class="mb-4 flex min-h-8 items-center text-xl font-bold">Moje wizyty</h2>
+          <div v-if="visits.length" :class="cardsGrid">
+            <NuxtLink
+              v-for="item in visits"
+              :key="item.orderNumber ?? item.trackingToken"
+              :to="item.path"
+              :class="cardClass"
+              class="hover:border-primary"
+            >
+              <UBadge
+                variant="subtle"
+                :color="item.state.color"
+                :icon="item.state.icon"
+                class="max-w-full whitespace-normal"
+              >
+                {{ item.state.label }}
+              </UBadge>
+              <div class="max-w-full space-y-1">
+                <h3 class="font-bold wrap-anywhere">{{ item.brand }} {{ item.model }}</h3>
                 <p class="text-muted text-sm">
-                  {{ visitTime(item.preferredDate) }}
+                  {{ item.orderNumber ? 'Przyjęcie' : 'Termin' }} · {{ item.date }}
+                </p>
+                <p v-if="item.orderNumber" class="text-muted text-sm wrap-anywhere">
+                  Zlecenie {{ item.orderNumber }}
                 </p>
               </div>
-              <UIcon name="i-lucide-chevron-right" class="shrink-0" />
+              <span
+                class="text-primary mt-auto flex items-center gap-2 text-sm font-semibold"
+              >
+                Zobacz szczegóły <UIcon name="i-lucide-arrow-right" />
+              </span>
             </NuxtLink>
           </div>
           <p v-else class="text-muted text-sm">
-            Nie masz jeszcze rezerwacji na tym koncie.
-          </p>
-        </section>
-        <section>
-          <h2 class="mb-4 text-xl font-bold">Zlecenia serwisowe</h2>
-          <ul
-            v-if="history.orders.length"
-            class="divide-default border-default divide-y rounded-xl border"
-          >
-            <li
-              v-for="order in history.orders"
-              :key="order.orderNumber"
-              class="p-4"
-            >
-              <UBadge color="neutral" variant="subtle">{{
-                repairState(order.status).label
-              }}</UBadge>
-              <p class="mt-2 font-semibold wrap-anywhere">
-                {{ order.brand }} {{ order.model }}
-              </p>
-              <p class="text-muted text-sm">
-                {{ order.orderNumber }} ·
-                {{ new Date(order.createdAt).toLocaleDateString('pl-PL') }}
-              </p>
-            </li>
-          </ul>
-          <p v-else class="text-muted text-sm">
-            Zlecenia pojawią się po przyjęciu auta przez warsztat.
+            Tu pojawią się Twoje rezerwacje i naprawy.
           </p>
         </section>
       </div>

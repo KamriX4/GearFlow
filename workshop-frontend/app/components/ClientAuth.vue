@@ -11,42 +11,74 @@ const form = reactive({
   website: ''
 })
 const busy = ref(false)
+const ready = ref(false)
+onMounted(() => { ready.value = true })
 const message = ref('')
+const errorClass = 'rounded-md bg-error/10 px-3 py-1.5 text-sm text-error ring ring-error/25 ring-inset'
 const registered = ref(false)
 const verificationId = ref('')
 const code = ref('')
-watch(
-  [form, code],
-  () => {
+const authForm = ref<HTMLFormElement>()
+const attempted = ref(false)
+const fields = ['firstName', 'lastName', 'phone', 'email', 'password', 'confirmPassword', 'code'] as const
+type FieldErrors = Partial<Record<typeof fields[number], string>>
+const serverErrors = ref<FieldErrors>({})
+for (const field of fields) {
+  watch(() => field === 'code' ? code.value : form[field], () => {
     message.value = ''
-  },
-  { deep: true }
-)
+    if (serverErrors.value[field]) serverErrors.value[field] = undefined
+  })
+}
 const registering = computed(() => props.register && !registered.value)
 const verifying = computed(() => registering.value && !!verificationId.value)
 const retryIn = ref(0)
 let timer: number | undefined
 onBeforeUnmount(() => window.clearInterval(timer))
 
-function validationError() {
-  if (form.firstName.trim().length < 2 || !/\p{L}/u.test(form.firstName))
-    return 'Podaj poprawne imię.'
-  if (form.lastName.trim().length < 2 || !/\p{L}/u.test(form.lastName))
-    return 'Podaj poprawne nazwisko.'
-  if (!/^(\+48 ?)?\d{3}[ -]?\d{3}[ -]?\d{3}$/.test(form.phone))
-    return 'Podaj 9-cyfrowy numer telefonu.'
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email))
-    return 'Podaj poprawny adres e-mail.'
-  if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/.test(form.password))
-    return 'Hasło musi mieć co najmniej 8 znaków, małą i wielką literę oraz cyfrę.'
-  if (new TextEncoder().encode(form.password).length > 72)
-    return 'Hasło jest zbyt długie (maks. 72 bajty UTF-8).'
-  if (form.password !== form.confirmPassword)
-    return 'Hasła muszą być identyczne.'
-  return ''
+const errors = computed<FieldErrors>(() => {
+  if (!attempted.value) return {}
+  const invalid = { ...serverErrors.value }
+  if (verifying.value) {
+    if (!/^\d{6}$/.test(code.value)) invalid.code = 'Wpisz 6-cyfrowy kod z wiadomości e-mail.'
+    return invalid
+  }
+  if (!form.email) invalid.email = 'Podaj adres e-mail.'
+  else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email))
+    invalid.email = 'Podaj poprawny adres e-mail.'
+  if (!form.password.trim()) invalid.password = 'Podaj hasło.'
+  if (!registering.value) return invalid
+
+  if (!form.firstName) invalid.firstName = 'Podaj imię.'
+  else if (form.firstName.length < 2 || !/\p{L}/u.test(form.firstName))
+    invalid.firstName = 'Imię musi mieć co najmniej 2 znaki i zawierać literę.'
+  if (!form.lastName) invalid.lastName = 'Podaj nazwisko.'
+  else if (form.lastName.length < 2 || !/\p{L}/u.test(form.lastName))
+    invalid.lastName = 'Nazwisko musi mieć co najmniej 2 znaki i zawierać literę.'
+  if (!form.phone) invalid.phone = 'Podaj numer telefonu.'
+  else if (!/^(\+48 ?)?\d{3}[ -]?\d{3}[ -]?\d{3}$/.test(form.phone))
+    invalid.phone = 'Podaj 9-cyfrowy numer telefonu.'
+  if (form.password.trim()) {
+    if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/.test(form.password))
+      invalid.password = 'Hasło musi mieć co najmniej 8 znaków, małą i wielką literę oraz cyfrę.'
+    else if (new TextEncoder().encode(form.password).length > 72)
+      invalid.password = 'Hasło jest zbyt długie (maks. 72 bajty UTF-8).'
+  }
+  if (!form.confirmPassword) invalid.confirmPassword = 'Powtórz hasło.'
+  else if (form.password !== form.confirmPassword)
+    invalid.confirmPassword = 'Hasła muszą być identyczne.'
+  return invalid
+})
+
+async function focusFirstError() {
+  await nextTick()
+  const input = authForm.value?.querySelector<HTMLInputElement>('input[aria-invalid="true"]')
+  input?.focus({ preventScroll: true })
+  input?.scrollIntoView({ block: 'center' })
 }
 
 function edit() {
+  attempted.value = false
+  serverErrors.value = {}
   verificationId.value = ''
   code.value = ''
   message.value = ''
@@ -54,16 +86,18 @@ function edit() {
 
 async function submit(resend = false) {
   if (busy.value) return
-  busy.value = true
   message.value = ''
+  serverErrors.value = {}
+  attempted.value = !resend
+  if (Object.values(errors.value).some(Boolean)) return focusFirstError()
+  busy.value = true
   try {
     if (registering.value && (!verificationId.value || resend)) {
-      message.value = validationError()
-      if (message.value) return
       const result = await api<{ verificationId: string }>('/Auth/register', {
         method: 'POST',
         body: form
       })
+      attempted.value = false
       verificationId.value = result.verificationId
       code.value = ''
       retryIn.value = 60
@@ -83,23 +117,33 @@ async function submit(resend = false) {
         }
       })
       registered.value = true
+      attempted.value = false
       window.clearInterval(timer)
     }
     await api('/Auth/login', {
       method: 'POST',
       body: { email: form.email, password: form.password }
     })
-    await navigateTo('/konto', { replace: true })
+    const inbox = await api<OrderInbox>('/Orders/inbox')
+    await navigateTo(inbox.role === 'Advisor' ? '/panel' : '/konto', { replace: true })
   } catch (error) {
-    const data = (
-      error as {
-        data?: { message?: string; errors?: Record<string, string[]> }
+    const { data, status } = error as {
+      status?: number
+      data?: { message?: string; errors?: Record<string, string[]> }
+    }
+    if (attempted.value) {
+      for (const [key, messages] of Object.entries(data?.errors ?? {})) {
+        const field = fields.find(name => name.toLowerCase() === key.toLowerCase())
+        if (field && messages[0]) serverErrors.value[field] = messages[0]
       }
-    ).data
+      if (verifying.value && status === 400 && data?.message)
+        serverErrors.value.code = data.message
+      if (Object.keys(serverErrors.value).length) return focusFirstError()
+    }
     message.value =
       data?.message ||
       Object.values(data?.errors ?? {}).flat()[0] ||
-      ((error as { status?: number }).status === 429 &&
+      (status === 429 &&
         'Zbyt wiele prób. Spróbuj ponownie za kilka minut.') ||
       'Nie udało się połączyć z serwerem. Spróbuj ponownie.'
   } finally {
@@ -133,9 +177,9 @@ async function submit(resend = false) {
       </p>
     </div>
     <UCard>
-      <form class="space-y-4" @submit.prevent="submit()">
+      <form ref="authForm" novalidate class="space-y-4" @submit.prevent="submit()">
         <template v-if="verifying">
-          <UFormField label="Kod z wiadomości e-mail" required>
+          <UFormField label="Kod z wiadomości e-mail" required :error="errors.code">
             <UInput
               v-model.trim="code"
               class="w-full"
@@ -161,7 +205,7 @@ async function submit(resend = false) {
               class="absolute -left-[10000px] size-px"
             />
             <div class="grid grid-cols-2 gap-3">
-              <UFormField label="Imię" required>
+              <UFormField label="Imię" required :error="errors.firstName">
                 <UInput
                   v-model.trim="form.firstName"
                   class="w-full"
@@ -171,7 +215,7 @@ async function submit(resend = false) {
                   required
                 />
               </UFormField>
-              <UFormField label="Nazwisko" required>
+              <UFormField label="Nazwisko" required :error="errors.lastName">
                 <UInput
                   v-model.trim="form.lastName"
                   class="w-full"
@@ -182,7 +226,7 @@ async function submit(resend = false) {
                 />
               </UFormField>
             </div>
-            <UFormField label="Telefon" help="Np. 500 600 700" required>
+            <UFormField label="Telefon" help="Np. 500 600 700" required :error="errors.phone">
               <UInput
                 v-model.trim="form.phone"
                 class="w-full"
@@ -192,11 +236,12 @@ async function submit(resend = false) {
               />
             </UFormField>
           </template>
-          <UFormField label="Adres e-mail" required>
+          <UFormField label="Adres e-mail" required :error="errors.email">
             <UInput
               v-model.trim="form.email"
               type="email"
               icon="i-lucide-mail"
+              placeholder=" "
               class="w-full"
               autocomplete="email"
               maxlength="100"
@@ -205,6 +250,7 @@ async function submit(resend = false) {
           </UFormField>
           <UFormField
             label="Hasło"
+            :error="errors.password"
             required
             :help="
               registering
@@ -217,40 +263,48 @@ async function submit(resend = false) {
               class="w-full"
               type="password"
               icon="i-lucide-lock"
+              placeholder=" "
               :autocomplete="registering ? 'new-password' : 'current-password'"
               required
             />
           </UFormField>
-          <UFormField v-if="registering" label="Powtórz hasło" required>
+          <UFormField
+            v-if="registering"
+            label="Powtórz hasło"
+            required
+            :error="errors.confirmPassword"
+            :ui="{ error: errorClass }"
+          >
             <UInput
               v-model="form.confirmPassword"
               class="w-full"
               type="password"
               icon="i-lucide-lock"
+              placeholder=" "
               autocomplete="new-password"
               required
             />
           </UFormField>
         </fieldset>
-        <UAlert
-          v-if="message"
-          role="alert"
-          color="error"
-          :title="registered ? 'Konto utworzone. Zaloguj się.' : message"
-          :description="registered ? message : undefined"
-        />
+        <p v-if="message" role="alert" :class="errorClass">
+          <strong v-if="registered" class="block">Konto utworzone. Zaloguj się.</strong>
+          {{ message }}
+        </p>
         <UButton
           type="submit"
+          :disabled="!ready"
           block
           size="lg"
           :loading="busy"
+          class="relative px-10"
+          :ui="{ trailingIcon: 'absolute end-3', leadingIcon: 'absolute start-3' }"
           trailing-icon="i-lucide-arrow-right"
         >
           {{
             verifying
               ? 'Potwierdź i utwórz konto'
               : registering
-                ? 'Wyślij kod'
+                ? 'Zarejestruj się'
                 : 'Zaloguj się'
           }}
         </UButton>
@@ -289,3 +343,18 @@ async function submit(resend = false) {
     </p>
   </div>
 </template>
+
+<style scoped>
+form :deep(input:is([type='email'], [type='password']):is(:focus, :not(:placeholder-shown))) {
+  padding-inline-start: 0.75rem;
+}
+
+form :deep(input:is(:focus, :not(:placeholder-shown)) + [data-slot='leading']) {
+  display: none;
+}
+
+form :deep(input[aria-invalid='true']) {
+  border-color: var(--ui-error) !important;
+  --tw-ring-color: color-mix(in srgb, var(--ui-error) 10%, transparent) !important;
+}
+</style>

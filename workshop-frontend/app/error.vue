@@ -21,7 +21,7 @@ const handleClearError = () => clearError({ redirect: '/' })
 
 <template>
   <UApp>
-    <div class="min-h-screen flex flex-col items-center justify-center p-6 text-center bg-white dark:bg-zinc-950">
+    <div class="bg-page flex min-h-screen flex-col items-center justify-center p-6 text-center">
       <UBadge color="primary" variant="subtle" size="lg" class="mb-4 font-mono">
         Błąd {{ error.statusCode }}
       </UBadge>
